@@ -6,6 +6,6 @@ idf_component_register(
          "uart_tcu.c"
          "i2c_interface.c"
     INCLUDE_DIRS "include"
-    REQUIRES protocol
+    REQUIRES protocol esp_driver_gpio esp_driver_spi
     PRIV_REQUIRES driver esp_timer
 )
