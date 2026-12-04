@@ -8,7 +8,7 @@
 
 /* The RS-422 serial link to the RXSM, through the ISL83491 transceiver
    (IC3), and onward to the TCU and the ground station.
-   38400 8N1. The transceiver's DE and ~RE are hard-tied on the board, so
+   30720 8N1. The transceiver's DE and ~RE are hard-tied on the board, so
    it is always driving and always receiving: there is no direction line
    for software to manage.
 
