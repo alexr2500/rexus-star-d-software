@@ -22,13 +22,13 @@ This catalogue shows what each bit of the `status_error_flag` *(uint32)* variabl
 | 9 | LOW_SSD_FOR_FLIGHT | ERR_BIT_LOW_SSD_FOR_FLIGHT | No | Flagged if SSD storage is below 100 GB (before LO only) |
 | 10 | THERMAL_FAULT | ERR_BIT_THERMAL_FAULT | No | Sample temperature is outside of safe boundaries |
 | 11 | HEATER_FAULT | ERR_BIT_HEATER_FAULT | Yes | Heater is unresponsive to PID/commands: commanded ≥ X% duty for ≥ Y s with no measurable dT/dt |
-| 12 | FLUIDIC_FAULT | ERR_BIT_FLUIDIC_FAULT | Yes | Pump commanded on, SLF3S reads below X ml/min for ≥ Y s |
+| 12 | FLUIDIC_FAULT | ERR_BIT_FLUIDIC_FAULT | Yes | Pump commanded on, SLF3S reads below X ml/min for ≥ Y s. Also set when the injection step train fails to start at the SOE edge (`injection_state` = 3 in the downlink); there is no retry |
 | 13 | TCU_UART_LINK_FAULT | ERR_BIT_TCU_UART_LINK | No | UART write failure or transmit buffer overrun on the TCU downlink. *One-way link: cannot detect loss of reception at the TCU* |
 | 14 | RXSM_LINK_FAULT | ERR_BIT_RXSM_LINK | Yes | Mission signals not received over RS-422 |
 | 15 | UNEXPECTED_SIGNAL_ORDER | ERR_BIT_UNEXPECTED_SIGNAL | Yes | *Example: SOE received before LO*. Indicates wiring fault or noise |
 | 16 | MODE_TRANSITION_FAULT | ERR_BIT_MODE_TRANSITION | Yes | A transition not permitted by the state machine was requested and rejected |
 | 17 | WATCHDOG_RESET | ERR_BIT_WATCHDOG_RESET | Yes | Last reset was watchdog-initiated; set at boot |
 | 18 | CSV_WRITE_FAULT | ERR_BIT_CSV_WRITE | Yes | Pi reported a metadata write failure |
-| 19 | CONFIG_LOAD_FAULT | ERR_BIT_CONFIG_LOAD | Yes | Configuration could not be read at startup; running on compiled defaults |
+| 19 | CONFIG_LOAD_FAULT | ERR_BIT_CONFIG_LOAD | Yes | Configuration could not be read at startup; running on compiled defaults. Currently raised for one thing: the focus position stored in NVS (namespace `focus`) is missing or out of range, either at POST or when the in-flight focus return comes due. The stage then stays parked rather than moving to a guess |
 | 20 | VIDEO_SHUTDOWN_INCOMPLETE | ERR_BIT_VIDEO_SHUTDOWN_INCOMPLETE | No | Video recording did not have time to shutdown during join period |
 | 21–31 | *Reserved* | — | Available for future use; transmitted as zero |

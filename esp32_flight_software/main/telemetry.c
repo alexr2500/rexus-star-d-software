@@ -29,7 +29,7 @@ static int64_t   last_sent_us;
 /* Cached values pushed in by the modules that own their meaning. */
 static uint8_t cached_camera_status = CAM_UNKNOWN;
 static uint8_t cached_ssd_free_gb   = SSD_VALUE_UNKNOWN;
-static uint8_t cached_stepper_activation;
+static uint8_t cached_injection_state;
 
 _Static_assert(sizeof(TelemetryPacket) == 32,
                "TelemetryPacket changed size: the ground-station unpack "
@@ -65,9 +65,9 @@ void telemetry_set_ssd_free_gb(uint8_t free_gb)
     cached_ssd_free_gb = free_gb;
 }
 
-void telemetry_set_stepper_activation(bool active)
+void telemetry_set_injection_state(uint8_t state)
 {
-    cached_stepper_activation = active ? 1u : 0u;
+    cached_injection_state = state;
 }
 
 void telemetry_task(void)
@@ -98,9 +98,9 @@ void telemetry_task(void)
     packet.ext_bme_temp = s.ext_bme_temp;
     packet.slf3s_flow   = s.slf3s_flow;
     packet.abp_pressure = s.abp_pressure;
-    packet.voltage_mV   = s.voltage_mV;
+    packet.pot_raw      = (s.valid & SENSOR_VALID_POT) ? s.pot_raw : 0u;
 
-    packet.stepper_motor_activation = cached_stepper_activation;
+    packet.injection_state          = cached_injection_state;
     packet.ssd_free_gb              = cached_ssd_free_gb;
     packet.camera_status            = cached_camera_status;
     packet.status_error_flag        = error_flags_get();

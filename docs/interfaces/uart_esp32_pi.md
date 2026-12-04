@@ -111,8 +111,9 @@ Multi-byte integers are **little-endian** throughout.
 | 26 | `IMU_gyro_y` | int16 | 2 B | 70 mdps/LSB | ±2000 dps full scale |
 | 28 | `IMU_gyro_z` | int16 | 2 B | 70 mdps/LSB | ±2000 dps full scale |
 | 30 | `status_error_flag` | uint32 | 4B | - | Bitfield; see [error flag catalogue](../../esp32_flight_software/main/telemetry_flags.md) |
+| 34 | `slf3s_flags` | uint16 | 2 B | - | SLF3S signaling flags, raw: bit 0 air-in-line, bit 1 high flow, bit 5 smoothing active. 0 when the SLF3S read failed (see `SLF3S_ERROR`) |
 
-Payload length: 34 bytes
+Payload length: 36 bytes
 
 ## Timing and error handling
 

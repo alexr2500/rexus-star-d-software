@@ -4,41 +4,54 @@ Constructs the subsystems, wires them together, and services them.
 All behaviour lives in the modules; this file is wiring.
 """
 
+import sys
 import threading
 import time
 import os
 
+from stard.camera import camera_control
 from stard.camera.camera_control import CameraControl
 from stard.camera.video_writer import VideoWriter
 from stard.datalog import csv_manager
 from stard.links import messages, protocol
-from stard.links.spi_link import UartLink
+from stard.links.spi_link import SpiDevice, SpiLink
 from stard.storage.storage_manager import StorageManager, LOW_SSD_FOR_FLIGHT_GB
 
-SERIAL_PORT = "/dev/ttyAMA0"
+# (bus, chip-select) -> /dev/spidev0.0. SpiLink opens spidev only when it
+# is given this tuple; anything else is taken to be an already-open device.
+SPI_BUS = (protocol.SPI_BUS, protocol.SPI_DEVICE)
 DATA_ROOT = "/mnt/data"
 LOOP_PERIOD_S = 0.01          # 100 Hz
 
 
 class SoftwarePiComputer:
-    def __init__(self, port=SERIAL_PORT, data_root=DATA_ROOT,
-                 picamera_factory=None) -> None:
+    def __init__(self, spi: tuple[int, int] | SpiDevice = SPI_BUS,
+                 data_root=DATA_ROOT, picamera_factory=None) -> None:
         self._pi_init_complete = False
         self._stop_event = threading.Event()
         self._storage = StorageManager(data_root)
-        self._link = UartLink(port, self.make_status, self.log_sensors, self.handle_command)
+        self._link = SpiLink(spi, self.make_status, self.log_sensors, self.handle_command)
         self._camera_fault = False
         self._camera: CameraControl | None = None
 
         # A missing camera must not take the Pi down: without the link the
-        # ground has no way to learn what failed.
+        # ground has no way to learn what failed. It does fail the POST
+        # (_pi_init_complete below) and reports CAM_UNKNOWN, which the ESP
+        # turns into ERR_BIT_CAM_STATUS on the downlink -- but neither says
+        # WHY, so the cause goes to stderr (the systemd journal) here.
+        if picamera_factory is None and camera_control.Picamera2 is None:
+            print("POST: picamera2 is not importable -- NO VIDEO WILL BE "
+                  "RECORDED. Install it with: sudo apt install -y "
+                  "python3-picamera2", file=sys.stderr, flush=True)
 
         try:
             self._camera = CameraControl(self._link.mission_time_ms,
                                          self._link.time_ref,
                                          picamera_factory)
-        except Exception:
+        except Exception as exc:
             self._camera_fault = True
+            print(f"POST: camera failed to initialise: {exc!r}",
+                  file=sys.stderr, flush=True)
 
         self._writer = VideoWriter(os.path.join(data_root, "video"))
 
@@ -63,7 +76,7 @@ class SoftwarePiComputer:
         """Answer a POLL. Runs inside the 50 ms reply window: no blocking
         calls, no filesystem access. Everything read here is cached.
 
-        command_seq_echo and command_result are overwritten by UartLink
+        command_seq_echo and command_result are overwritten by SpiLink
         from its own command tracking, so void values are given
         """
         cam = self._camera_status()
@@ -84,7 +97,7 @@ class SoftwarePiComputer:
     def handle_command(self, cmd: messages.Command) -> protocol.CommandResult:
         """Execute a telecommand forwarded by the ESP32.
 
-        The sequence-number check has already happened in UartLink, so a
+        The sequence-number check has already happened in SpiLink, so a
         call here always means a new command."""
         started = time.monotonic()
 

@@ -178,7 +178,7 @@ class RollingCsvLogger:
 # --- Sensor metadata, 10 Hz ---------------------------------------------
 
 class SensorCsvLogger(RollingCsvLogger):
-    """Raw sensor words exactly as received over the UART link.
+    """Raw sensor words exactly as received over the SPI link.
 
     Values are stored raw rather than converted: raw is lossless and
     reproducible, and a scale factor that later proves wrong can be
@@ -200,6 +200,7 @@ class SensorCsvLogger(RollingCsvLogger):
             "abp_pressure_raw", "slf3s_flow_raw", "pt100_temp_raw",
             "imu_accel_x", "imu_accel_y", "imu_accel_z",
             "imu_gyro_x", "imu_gyro_y", "imu_gyro_z",
+            "slf3s_flags", "slf3s_air_in_line", "slf3s_high_flow",
         ]
 
     def _row(self, s: messages.Sensor) -> list:
@@ -210,6 +211,9 @@ class SensorCsvLogger(RollingCsvLogger):
             s.abp_pressure_raw, s.slf3s_flow_raw, s.pt100_temp_raw,
             s.imu_accel_x, s.imu_accel_y, s.imu_accel_z,
             s.imu_gyro_x, s.imu_gyro_y, s.imu_gyro_z,
+            f"0x{s.slf3s_flags:04X}",
+            int(bool(s.slf3s_flags & protocol.SLF3S_FLAG_AIR_IN_LINE)),
+            int(bool(s.slf3s_flags & protocol.SLF3S_FLAG_HIGH_FLOW)),
         ]
 
 

@@ -15,3 +15,18 @@ This catalogue shows what data is sent through telemetry downlink to the ground 
 | `SEQ_COUNT` | 2B | | Packet counter, wraps at 65536 |
 | `PAYLOAD_LENGTH` | 1B | | Length of packet contents, header and CRC aside |
 | 
+| `TIMESTAMP_MS` | 4B | Payload | ms since onboard clock start |
+| `MODE` | 1B | | `software_mode_t`: 0 SU, 1 T, 2 NG, 3 NF, 4 NE |
+| `PT100_TEMP` | 2B | | int16, raw; MFC fluid temperature |
+| `INT_BME_TEMP` | 2B | | int16, raw; internal BME280 |
+| `EXT_BME_TEMP` | 2B | | int16, raw; external BME280 |
+| `SLF3S_FLOW` | 2B | | int16, raw sensor word |
+| `ABP_PRESSURE` | 2B | | int16, raw counts |
+| `POT_RAW` | 2B | | uint16, focus-stage potentiometer, raw 12-bit ADC counts (mean of 16). 0 when the read failed. Replaces `VOLTAGE_MV`, which had no source and was always 0; same offset |
+| `INJECTION_STATE` | 1B | | 0 not triggered, 1 in progress, 2 complete, 3 aborted. Latched once per boot on the SOE rising edge in NE. 3 also means SOE was already high when NE was entered (e.g. after a reset), so this boot will not inject. Replaces `STEPPER_MOTOR_ACTIVATION`, which nothing set |
+| `SSD_FREE_GB` | 1B | | GB free on the Pi SSD; `0xFF` unknown |
+| `CAMERA_STATUS` | 1B | | `camera_status_t` |
+| `STATUS_ERROR_FLAG` | 4B | | Bitfield; see [error flag catalogue](../../esp32_flight_software/main/telemetry_flags.md) |
+| `CRC` | 2B | Trailer | CRC-16/CCITT-FALSE over every byte before it |
+
+Layout source of truth: `TelemetryPacket` in `esp32_flight_software/main/telemetry.h` (packed, little-endian; size pinned to 32 bytes by a `_Static_assert` in `telemetry.c`).

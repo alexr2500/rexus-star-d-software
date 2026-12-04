@@ -12,5 +12,5 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [[tool.mypy.overrides]]
-module = "serial.*"
+module = ["spidev", "picamera2", "picamera2.*"]
 ignore_missing_imports = true

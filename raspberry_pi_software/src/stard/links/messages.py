@@ -145,9 +145,10 @@ class Sensor:
     imu_gyro_y: int
     imu_gyro_z: int
     status_error_flag: int
+    slf3s_flags: int        # raw SLF3S signaling flags, protocol.SLF3S_FLAG_*
 
 
-SENSOR_DATA_FORMAT = "<hHHhHHHhhhhhhhhI"
+SENSOR_DATA_FORMAT = "<hHHhHHHhhhhhhhhIH"
 
 
 def encode_sensor(se: Sensor) -> bytes:
@@ -167,7 +168,8 @@ def encode_sensor(se: Sensor) -> bytes:
         se.imu_gyro_x,
         se.imu_gyro_y,
         se.imu_gyro_z,
-        se.status_error_flag)
+        se.status_error_flag,
+        se.slf3s_flags)
 
 def decode_sensor(payload:bytes) -> Sensor:
     if len(payload) != protocol.LEN_SENSOR_DATA:
@@ -177,7 +179,7 @@ def decode_sensor(payload:bytes) -> Sensor:
     abp_pressure_raw, slf3s_flow_raw, pt100_temp_raw,
     imu_accel_x, imu_accel_y, imu_accel_z,
     imu_gyro_x, imu_gyro_y, imu_gyro_z,
-    status_error_flag) = struct.unpack(SENSOR_DATA_FORMAT, payload)
+    status_error_flag, slf3s_flags) = struct.unpack(SENSOR_DATA_FORMAT, payload)
     return Sensor(
             ext_bme_temp_raw=ext_bme_temp_raw,
             ext_bme_pressure_raw=ext_bme_pressure_raw,
@@ -194,5 +196,6 @@ def decode_sensor(payload:bytes) -> Sensor:
             imu_gyro_x=imu_gyro_x,
             imu_gyro_y=imu_gyro_y,
             imu_gyro_z=imu_gyro_z,
-            status_error_flag=status_error_flag
+            status_error_flag=status_error_flag,
+            slf3s_flags=slf3s_flags,
         )

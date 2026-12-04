@@ -3,12 +3,15 @@
 #include "sensors.h"
 #include "error_manager.h"
 #include "gpio_driver.h"
+#include "focus.h"
 #include "spi_pi_link.h"
 #include "rs422_interface.h"
 #include "crc16.h"
 #include "esp_timer.h"
-#include "esp_rom_sys.h"
+#include "esp_log.h"
 #include <string.h>
+
+static const char *TAG = "exec";
 
 /* ===================================================================== *
  * MODE_T self test (SED 4.8.2.1.3)
@@ -88,7 +91,62 @@ _Static_assert(NE_MOTOR_RPM <= 400u,
                "load; a stall loses steps silently and there is no encoder");
 
 static uint32_t dispense_remaining;
-static bool     stepper_activated;
+
+/* ---- the trigger (IMPLEMENTATION_PLAN.md section 1) -------------------
+ * SED: T+66 s, SOE ON, "command target injection at SOE following the
+ * planned de-spin". The injection starts on the RISING EDGE of debounced
+ * SOE while in NE -- not on entry to NE -- and fires at most once per
+ * boot.
+ *
+ * injection_started is never cleared in flight. If SOE glitches low and
+ * high again, a second train would push the plunger further and ruin the
+ * experiment. Only a reboot clears it, and a reboot cannot re-inject
+ * either: soe_prev is tracked from the very first cycle, so by the time a
+ * rebooted board has walked SU -> NG -> NF -> NE, SOE has been high for
+ * several cycles and there is no edge. (The old code dispensed on every
+ * entry to NE, so a watchdog reset after SOE injected a second time.)
+ *
+ * The same rule means SOE that is ALREADY high when NE is entered never
+ * injects. That is the reboot case above, and also SOE asserted before
+ * flight was confirmed (ERR_BIT_UNEXPECTED_SIGNAL is raised then). Both
+ * are reported as INJECTION_ABORTED, so the downlink never claims "not
+ * yet triggered" for an injection that this boot will not perform. */
+static bool              soe_prev;
+static bool              injection_started;   /* latched for the whole boot */
+static uint32_t          injection_start_ms;
+static injection_state_t injection_state;
+
+/* ===================================================================== *
+ * In-flight focus return (SED operational sequence; plan section 4)
+ *
+ * On the ground the operator stores the focus position and parks the
+ * stage at its lowest position (ground_console: fs, then fz). After the
+ * propulsive phase it must go back -- once, latched like the injection.
+ *
+ * DECISION (plan section 4.3), to be recorded in the SED:
+ *   The return starts FOCUS_RETURN_DELAY_MS after flight is first
+ *   confirmed (LO, or launch detected by the IMU).
+ *   - Not on NF entry: NF is entered at LO, in the middle of the boost,
+ *     and the SED says "after the propulsive phase".
+ *   - Not on SOE: SOE is when the injection starts, and the injection is
+ *     the event the camera must see in focus.
+ *   T+30 s is after burn-out (the REXUS motor burns for roughly 26 s --
+ *   CONFIRM against the RX38 flight timeline) and leaves the move 36 s to
+ *   finish before SOE at T+66 s. The assert below keeps it that way if
+ *   either constant changes.
+ * ===================================================================== */
+#define FOCUS_RETURN_DELAY_MS   30000u   /* after flight confirmed */
+#define SOE_NOMINAL_MS          66000u   /* SED: SOE ON at T+66 s  */
+
+_Static_assert(FOCUS_RETURN_DELAY_MS + FOCUS_FULL_TRAVEL_MS < SOE_NOMINAL_MS,
+               "a full-travel focus return would still be moving at SOE: "
+               "the injection would be imaged out of focus");
+
+static focus_return_t focus_ret;
+static bool           flight_latched;
+static uint32_t       flight_since_ms;
+static uint16_t       pot_before;
+static bool           pot_before_valid;
 
 /* ===================================================================== */
 
@@ -104,7 +162,15 @@ void mode_executor_init(void)
     test_failures      = 0;
     test_start_ms      = 0;
     dispense_remaining = 0;
-    stepper_activated  = false;
+    soe_prev           = false;
+    injection_started  = false;
+    injection_start_ms = 0;
+    injection_state    = INJECTION_NOT_TRIGGERED;
+    focus_ret          = FOCUS_RETURN_WAITING;
+    flight_latched     = false;
+    flight_since_ms    = 0;
+    pot_before         = 0;
+    pot_before_valid   = false;
     last_mode          = MODE_SU;
     poll_divider       = 0;
 }
@@ -167,11 +233,38 @@ uint8_t mode_executor_test_failures(void){ return test_failures; }
 
 /* ---- the pump --------------------------------------------------------- */
 
-uint32_t mode_executor_dispense_remaining(void) { return dispense_remaining; }
-bool     mode_executor_stepper_activated(void)  { return stepper_activated; }
+uint32_t          mode_executor_dispense_remaining(void) { return dispense_remaining; }
+injection_state_t mode_executor_injection_state(void)    { return injection_state; }
 
-static void dispense_step(void)
+static void injection_start(uint32_t now_ms)
 {
+    /* Latched before anything can fail. A train that failed to start may
+       still have moved the plunger, so a later SOE glitch must not try
+       again either. */
+    injection_started  = true;
+    injection_start_ms = now_ms;
+
+    gpio_driver_pump_direction(true);     /* forward = dispense */
+    gpio_driver_pump_enable(true);
+    if (gpio_driver_pump_run(NE_DISPENSE_PULSES, NE_DISPENSE_RATE_HZ) == ESP_OK) {
+        dispense_remaining = NE_DISPENSE_PULSES;
+        injection_state    = INJECTION_IN_PROGRESS;
+        ESP_LOGI(TAG, "SOE edge: injection started, %u pulses at %u Hz",
+                 (unsigned)NE_DISPENSE_PULSES, (unsigned)NE_DISPENSE_RATE_HZ);
+    } else {
+        /* The injection is the experiment. If the train will not start,
+           the ground has to know immediately. */
+        gpio_driver_pump_enable(false);
+        injection_state = INJECTION_ABORTED;
+        error_raise(ERR_BIT_FLUIDIC_FAULT);
+        ESP_LOGE(TAG, "SOE edge: pump train failed to start");
+    }
+}
+
+static void dispense_step(uint32_t now_ms)
+{
+    if (injection_state != INJECTION_IN_PROGRESS) return;
+
     /* The train runs in hardware. All this does each cycle is notice
        when it has finished and drop the driver current, so the motor is
        not held against a stopped screw for the rest of the flight. */
@@ -181,9 +274,80 @@ static void dispense_step(void)
         return;
     }
 
-    if (dispense_remaining != 0u) {
-        dispense_remaining = 0u;
-        gpio_driver_pump_enable(false);
+    dispense_remaining = 0u;
+    gpio_driver_pump_enable(false);
+    injection_state = INJECTION_COMPLETE;
+    ESP_LOGI(TAG, "injection complete, %u ms after SOE edge",
+             (unsigned)(now_ms - injection_start_ms));
+}
+
+/* ---- the focus return -------------------------------------------------- */
+
+focus_return_t mode_executor_focus_return_state(void) { return focus_ret; }
+
+static bool pot_now(uint16_t *out)
+{
+    sensor_snapshot_t s;
+    sensors_get(&s);
+    if (!(s.valid & SENSOR_VALID_POT)) return false;
+    *out = s.pot_raw;
+    return true;
+}
+
+static void focus_return_step(uint32_t now_ms)
+{
+    switch (focus_ret) {
+
+    case FOCUS_RETURN_WAITING: {
+        if (!flight_latched) return;
+        if ((uint32_t)(now_ms - flight_since_ms) < FOCUS_RETURN_DELAY_MS) return;
+
+        /* Never move to a guess. POST has already shouted about this
+           (ERR_BIT_CONFIG_LOAD); staying parked keeps the stage on its
+           support rather than somewhere arbitrary. */
+        if (!focus_stored_valid() || !focus_position_known()) {
+            error_raise(ERR_BIT_CONFIG_LOAD);
+            focus_ret = FOCUS_RETURN_SKIPPED;
+            ESP_LOGE(TAG, "focus return skipped: no stored position");
+            return;
+        }
+
+        pot_before_valid = pot_now(&pot_before);
+        const esp_err_t err = focus_move_to(focus_stored());
+        if (err == ESP_OK) {
+            focus_ret = FOCUS_RETURN_MOVING;
+            ESP_LOGI(TAG, "focus return: %ld -> %ld",
+                     (long)focus_position(), (long)focus_stored());
+        } else if (err != ESP_ERR_INVALID_STATE) {
+            /* INVALID_STATE is a move still running: try next cycle. */
+            focus_ret = FOCUS_RETURN_SKIPPED;
+            ESP_LOGE(TAG, "focus return failed: %s", esp_err_to_name(err));
+        }
+        break;
+    }
+
+    case FOCUS_RETURN_MOVING: {
+        if (focus_busy()) return;
+        focus_ret = FOCUS_RETURN_DONE;
+
+        /* Open-loop step count is not evidence that the stage moved. The
+           pot reading is, if the pot is on this axis, and it goes down at
+           1 Hz in the telemetry packet, so the ground sees before and
+           after. Logged here for the bench. */
+        uint16_t pot_after = 0;
+        if (pot_before_valid && pot_now(&pot_after)) {
+            ESP_LOGI(TAG, "focus return done at %ld; pot %u -> %u (delta %d)",
+                     (long)focus_position(), (unsigned)pot_before,
+                     (unsigned)pot_after, (int)pot_after - (int)pot_before);
+        } else {
+            ESP_LOGI(TAG, "focus return done at %ld; pot not available",
+                     (long)focus_position());
+        }
+        break;
+    }
+
+    default:
+        break;
     }
 }
 
@@ -236,8 +400,9 @@ static void send_sensor_frame(const sensor_snapshot_t *s)
 {
     uint8_t p[LEN_SENSOR_DATA];
 
-    /* Order is fixed by SENSOR_DATA_FORMAT "<hHHhHHHhhhhhhhhI" in
-       raspberry_pi_software/src/stard/links/messages.py. The two must be
+    /* Order is fixed by SENSOR_DATA_FORMAT "<hHHhHHHhhhhhhhhIH" in
+       raspberry_pi_software/src/stard/links/messages.py, and the length by
+       LEN_SENSOR_DATA in protocol.h AND protocol.py. All of them must be
        changed together or every row the Pi logs is nonsense. */
     put_i16(&p[0],  s->ext_bme_temp);
     put_u16(&p[2],  as_u16(s->ext_bme_press));
@@ -255,6 +420,13 @@ static void send_sensor_frame(const sensor_snapshot_t *s)
     put_i16(&p[26], s->gy);
     put_i16(&p[28], s->gz);
     put_u32(&p[30], error_flags_get());
+    /* SLF3S_FLAG_* as the sensor reported them. Zero when the sensor read
+       failed, which is also "no flags" -- the Pi tells the two apart from
+       ERR_BIT_SLF3S in the error word above. */
+    put_u16(&p[34], (s->valid & SENSOR_VALID_SLF3S) ? s->slf3s_flags : 0u);
+
+    _Static_assert(LEN_SENSOR_DATA == 36,
+                   "send_sensor_frame writes 36 bytes: update it with LEN_SENSOR_DATA");
 
     (void)spi_pi_link_load(MSG_SENSOR_DATA, p, (uint8_t)LEN_SENSOR_DATA);
 }
@@ -324,6 +496,18 @@ void mode_executor_run(software_mode_t mode, bool sods, bool soe,
     const int32_t now_ms = (int32_t)(esp_timer_get_time() / 1000);
     const bool entered = (mode != last_mode);
 
+    /* Tracked every cycle, in every mode, from the first call: see the
+       comment on soe_prev at the top of this file. */
+    const bool soe_edge = (soe && !soe_prev);
+    soe_prev = soe;
+
+    /* The reference for the focus return. Latched at the first cycle
+       flight is confirmed, and never cleared in this boot. */
+    if (flight_confirmed && !flight_latched) {
+        flight_latched  = true;
+        flight_since_ms = (uint32_t)now_ms;
+    }
+
     /* Rates default to the safe end and are raised by the mode below.
        Writing them this way round means a mode that forgets to set them
        records nothing, rather than recording at the wrong rate. */
@@ -363,29 +547,35 @@ void mode_executor_run(software_mode_t mode, bool sods, bool soe,
     case MODE_NF:
         /* In flight. SED 4.8.2.1.3 says the logging frequency is
            increased here; the camera stays at the slow rate until the
-           experiment itself begins at SOE. */
+           experiment itself begins at SOE. The focus returns from its
+           launch position once the propulsive phase is over. */
+        focus_return_step((uint32_t)now_ms);
+
         cam = sods ? CAM_RATE_SLOW : CAM_RATE_OFF;
         log = LOG_RATE_HIGH;
         break;
 
     case MODE_NE:
         /* The experiment. Camera to the high rate, logging high, and
-           the syringe advances to push liquid through the chamber. */
-        if (entered) {
-            gpio_driver_pump_direction(true);     /* forward = dispense */
-            gpio_driver_pump_enable(true);
-            if (gpio_driver_pump_run(NE_DISPENSE_PULSES,
-                                     NE_DISPENSE_RATE_HZ) == ESP_OK) {
-                dispense_remaining = NE_DISPENSE_PULSES;
-                stepper_activated  = true;
-            } else {
-                /* The injection is the experiment. If the train will not
-                   start, the ground has to know immediately. */
-                gpio_driver_pump_enable(false);
-                error_raise(ERR_BIT_FLUIDIC_FAULT);
+           the syringe advances on the SOE edge to push liquid through
+           the chamber. */
+        if (!injection_started) {
+            if (soe_edge) {
+                injection_start((uint32_t)now_ms);
+            } else if (soe) {
+                /* In NE with SOE high and no edge: SOE was already high
+                   before NE (a reboot, or SOE before flight). No
+                   injection will happen this boot -- say so. */
+                injection_started = true;
+                injection_state   = INJECTION_ABORTED;
+                ESP_LOGW(TAG, "NE with SOE already high: no injection");
             }
         }
-        dispense_step();
+        dispense_step((uint32_t)now_ms);
+
+        /* Normally finished long before SOE; kept running here in case
+           SOE arrives early. */
+        focus_return_step((uint32_t)now_ms);
 
         cam = CAM_RATE_HIGH;
         log = LOG_RATE_HIGH;
@@ -403,6 +593,9 @@ void mode_executor_run(software_mode_t mode, bool sods, bool soe,
         gpio_driver_pump_abort();
         gpio_driver_pump_enable(false);
         dispense_remaining = 0;
+        if (injection_state == INJECTION_IN_PROGRESS) {
+            injection_state = INJECTION_ABORTED;
+        }
     }
 
     broadcast(mode, cam, log, sods, soe, flight_confirmed, now_ms);

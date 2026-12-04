@@ -9,6 +9,8 @@ idf_component_register(
          "temperature_control.c"
          "sensors.c"
          "watchdog.c"
+         "focus.c"
+         "ground_console.c"
     INCLUDE_DIRS "."
-    REQUIRES drivers links protocol esp_timer
+    REQUIRES drivers links protocol esp_timer nvs_flash esp_driver_usb_serial_jtag
 )

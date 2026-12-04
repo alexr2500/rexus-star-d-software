@@ -15,7 +15,7 @@
 #define ABP_FRAME_LEN   4
 
 /* Honeywell specifies 800 kHz maximum. The part is at the end of a
-   harness on J1, so half that is the sensible choice. */
+   harness on J3, so half that is the sensible choice. */
 #define ABP_SPI_CLOCK_HZ  500000
 #define ABP_SPI_MODE      0        /* CPOL = 0, CPHA = 0 */
 
@@ -72,6 +72,13 @@ esp_err_t abp_driver_read(int16_t *out_counts, int16_t *out_temp_centi_c)
        the LSBs. Masking with 0x3F00 is what drops the status bits. */
     const uint16_t counts = (uint16_t)(((uint16_t)rx[0] << 8) & 0x3F00u)
                           | (uint16_t)rx[1];
+
+    /* An all-zero read has status 00 = NORMAL and gets this far. It is
+       the signature of a part that is absent or unpowered, and it must
+       not reach the flight data as a healthy zero. See ABP_PLAUSIBLE_*. */
+    if (counts < ABP_PLAUSIBLE_MIN || counts > ABP_PLAUSIBLE_MAX) {
+        return ESP_ERR_INVALID_STATE;
+    }
 
     if (out_counts) *out_counts = (int16_t)counts;   /* max 16383: fits */
 

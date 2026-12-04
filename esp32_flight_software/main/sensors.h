@@ -26,6 +26,7 @@
 #define SENSOR_VALID_SLF3S    0x0008u
 #define SENSOR_VALID_ABP      0x0010u
 #define SENSOR_VALID_IMU      0x0020u
+#define SENSOR_VALID_POT      0x0040u
 
 typedef struct {
     uint32_t timestamp_ms;      /* when this set was taken */
@@ -45,10 +46,11 @@ typedef struct {
     int16_t  ax, ay, az;        /* IMU_ACCEL_SCALE_MG  */
     int16_t  gx, gy, gz;        /* IMU_GYRO_SCALE_MDPS */
 
-    uint16_t voltage_mV;        /* TODO: no source on this board revision.
-                                   GPIO_ADC (GPIO4) is the potentiometer of
-                                   SED fig. 38, not a bus-voltage monitor.
-                                   Held at 0 until hardware provides one. */
+    uint16_t pot_raw;           /* potentiometer on J13, raw 12-bit ADC
+                                   counts (0..4095), mean of 16. The only
+                                   reading that shows a mechanism actually
+                                   moved, rather than what was commanded.
+                                   0 when SENSOR_VALID_POT is clear. */
 
     uint16_t slf3s_flags;       /* SLF3S_FLAG_* straight from the sensor */
     uint16_t valid;             /* SENSOR_VALID_* bitmask */

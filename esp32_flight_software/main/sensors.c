@@ -5,6 +5,7 @@
 #include "imu_driver.h"
 #include "pt100_driver.h"
 #include "abp_driver.h"
+#include "adc_driver.h"
 #include "i2c_interface.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -41,6 +42,7 @@ bool sensors_init(void)
     if (imu_driver_init()    != ESP_OK) all_ok = false;
     if (i2c_interface_init() != ESP_OK) all_ok = false;
     if (abp_driver_init()    != ESP_OK) all_ok = false;
+    if (adc_driver_init()    != ESP_OK) all_ok = false;
 
     memset(&published, 0, sizeof published);
     published.valid = 0u;
@@ -120,7 +122,7 @@ void sensors_read(void)
         error_raise(ERR_BIT_SLF3S);
     }
 
-    /* ---- ABP pressure sensor, off-board on J1 ------------------------ */
+    /* ---- ABP pressure sensor, off-board on J3 ------------------------ */
     /* Raw 14-bit counts, not pascals: the counts-to-pressure transfer
        function needs the part's range, which is not confirmed yet. See
        abp_driver.h. Transmitting counts keeps the flight data correct
@@ -133,11 +135,15 @@ void sensors_read(void)
         error_raise(ERR_BIT_ABP);
     }
 
-    /* ---- bus voltage -------------------------------------------------- */
-    /* FIXME: no source on this board revision. Left at zero rather than
-       filled with the potentiometer reading from GPIO4, which would be a
-       plausible-looking number that means nothing. */
-    s.voltage_mV = 0u;
+    /* ---- potentiometer, J13 -------------------------------------------- */
+    /* No error bit of its own: the error word has no spare bit that the Pi
+       and the ground both decode, and a dead ADC shows on the downlink as
+       a pot reading stuck at 0. */
+    uint16_t pot = 0;
+    if (adc_driver_read_pot(&pot) == ESP_OK) {
+        s.pot_raw = pot;
+        s.valid |= SENSOR_VALID_POT;
+    }
 
     portENTER_CRITICAL(&lock);
     published = s;

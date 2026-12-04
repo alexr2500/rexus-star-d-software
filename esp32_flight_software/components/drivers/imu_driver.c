@@ -1,12 +1,10 @@
 #include "imu_driver.h"
 #include "board_pins.h"
 #include "spi_interface.h"
-#include "driver/gpio.h"
 #include <stddef.h>
 #include <string.h>
 
 /* ---- LSM6DSM register map -------------------------------------------- */
-#define LSM_REG_INT1_CTRL   0x0D
 #define LSM_REG_WHO_AM_I    0x0F
 #define LSM_REG_CTRL1_XL    0x10
 #define LSM_REG_CTRL2_G     0x11
@@ -25,12 +23,16 @@
 /* CTRL2_G = 0x6C: ODR_G=0110 (416 Hz), FS_G=11 (+-2000 dps), FS_125=0. */
 #define LSM_CTRL2_G_VAL     0x6C
 
-/* CTRL3_C = 0x44: BDU=1 (bit 6), IF_INC=1 (bit 2). */
+/* CTRL3_C = 0x44: BDU=1 (bit 6), IF_INC=1 (bit 2).
+   BDU is what makes polling safe: the output registers cannot update
+   between the low and high byte of one read, so a poll that lands
+   mid-conversion still returns a whole sample. */
 #define LSM_CTRL3_C_VAL     0x44
 
-/* INT1_CTRL = 0x01: accelerometer data-ready on INT1. The gyro runs at
-   the same ODR, so one flag is enough and avoids a double-rate pin. */
-#define LSM_INT1_CTRL_VAL   0x01
+/* No interrupt. U5's INT1 and INT2 pins are unconnected on this board,
+   so the driver polls: the control loop reads one burst every cycle at
+   10 Hz against a 416 Hz output data rate, so a fresh sample is always
+   waiting. */
 
 #define IMU_SPI_CLOCK_HZ    8000000   /* LSM6DSM max is 10 MHz */
 #define IMU_SPI_MODE        3         /* CPOL=1, CPHA=1 */
@@ -70,16 +72,6 @@ esp_err_t imu_driver_init(void)
                                              IMU_SPI_MODE, &dev);
     if (err != ESP_OK) return err;
 
-    /* INT1 is an input to us. No pull: the LSM6DSM drives it push-pull. */
-    gpio_config_t cfg = {
-        .pin_bit_mask = (1ULL << PIN_INT_LSM6DSM),
-        .mode         = GPIO_MODE_INPUT,
-        .pull_up_en   = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type    = GPIO_INTR_DISABLE,
-    };
-    gpio_config(&cfg);
-
     err = reg_read(LSM_REG_WHO_AM_I, &whoami, 1);
     if (err != ESP_OK)                  return err;
     if (whoami != LSM_WHO_AM_I_VALUE)   return ESP_ERR_NOT_FOUND;
@@ -90,18 +82,10 @@ esp_err_t imu_driver_init(void)
     if (err != ESP_OK) return err;
     err = reg_write(LSM_REG_CTRL1_XL, LSM_CTRL1_XL_VAL);
     if (err != ESP_OK) return err;
-    err = reg_write(LSM_REG_CTRL2_G,  LSM_CTRL2_G_VAL);
-    if (err != ESP_OK) return err;
-
-    return reg_write(LSM_REG_INT1_CTRL, LSM_INT1_CTRL_VAL);
+    return reg_write(LSM_REG_CTRL2_G,  LSM_CTRL2_G_VAL);
 }
 
 uint8_t imu_driver_whoami(void) { return whoami; }
-
-bool imu_driver_data_ready(void)
-{
-    return gpio_get_level(PIN_INT_LSM6DSM) != 0;
-}
 
 esp_err_t imu_driver_read(imu_sample_t *out)
 {

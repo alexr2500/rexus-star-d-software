@@ -12,6 +12,24 @@ from stard.links.messages import (
 import pytest
 
 
+def make_poll(**overrides) -> Poll:
+    """A Poll with every field set; tests override what they check."""
+    fields = dict(
+        mode=protocol.SoftwareMode.MODE_NG,
+        camera_rate=protocol.CameraRate.OFF,
+        log_rate=protocol.LogRate.OFF,
+        mission_time_ms=0,
+        time_ref=protocol.TimeRef.TIME_UNSYNCED,
+        sods_active=False,
+        soe_active=False,
+        lo_active=False,
+        flight_confirmed=False,
+        degraded=False,
+    )
+    fields.update(overrides)
+    return Poll(**fields)
+
+
 def test_crc_standard_check_value():
     """The published check value for CRC-16/CCITT-FALSE."""
     assert crc16_ccitt(b"123456789") == 0x29B1
@@ -120,11 +138,13 @@ def test_formats_match_protocol_lengths():
 
 def test_poll_roundtrip_negative_time():
     """Mission time must survive as negative — proves 'i' not 'I'."""
-    p = Poll(mode=protocol.SoftwareMode.MODE_NG,
-             degraded=True,
-             mission_time_ms=-45000,
-             time_ref=protocol.TimeRef.TIME_COUNTDOWN,
-             sods_active=True)
+    p = make_poll(mode=protocol.SoftwareMode.MODE_NG,
+                  degraded=True,
+                  mission_time_ms=-45000,
+                  time_ref=protocol.TimeRef.TIME_COUNTDOWN,
+                  camera_rate=protocol.CameraRate.SLOW,
+                  log_rate=protocol.LogRate.NOMINAL,
+                  sods_active=True)
     assert decode_poll(encode_poll(p)) == p
 
 
@@ -148,6 +168,7 @@ def test_sensor_roundtrip_extremes():
         imu_accel_x=-32768, imu_accel_y=0, imu_accel_z=32767,
         imu_gyro_x=-1000, imu_gyro_y=0, imu_gyro_z=1000,
         status_error_flag=0xDEADBEEF,
+        slf3s_flags=0xFFFF,
     )
     assert decode_sensor(encode_sensor(s)) == s
 
@@ -159,11 +180,14 @@ def test_decode_rejects_wrong_length():
 
 def test_full_pipeline():
     """encode -> frame -> parse -> decode returns the original."""
-    original = Poll(mode=protocol.SoftwareMode.MODE_NE,
-                    degraded=False,
-                    mission_time_ms=123456,
-                    time_ref=protocol.TimeRef.TIME_MISSION,
-                    sods_active=True)
+    original = make_poll(mode=protocol.SoftwareMode.MODE_NE,
+                         degraded=False,
+                         mission_time_ms=123456,
+                         time_ref=protocol.TimeRef.TIME_MISSION,
+                         camera_rate=protocol.CameraRate.HIGH,
+                         log_rate=protocol.LogRate.HIGH,
+                         sods_active=True, soe_active=True,
+                         lo_active=True, flight_confirmed=True)
     frame = build_frame(protocol.MessageId.MSG_POLL, encode_poll(original))
     parser = FrameParser()
     results = parser.feed(frame)
@@ -182,9 +206,27 @@ def test_decode_rejects_invalid_enum_value():
 
 def test_poll_roundtrip_unsynced():
     """Pre-SODS: uptime with no mission reference."""
-    p = Poll(mode=protocol.SoftwareMode.MODE_SU,
-             degraded=False,
-             mission_time_ms=48213700,
-             time_ref=protocol.TimeRef.TIME_UNSYNCED,
-             sods_active=False)
+    p = make_poll(mode=protocol.SoftwareMode.MODE_SU,
+                  degraded=False,
+                  mission_time_ms=48213700,
+                  time_ref=protocol.TimeRef.TIME_UNSYNCED,
+                  sods_active=False)
     assert decode_poll(encode_poll(p)) == p
+
+
+def test_poll_flags_are_independent():
+    """Each flag bit round-trips alone: no two share a bit."""
+    for name in ("sods_active", "soe_active", "lo_active",
+                 "flight_confirmed", "degraded"):
+        p = make_poll(**{name: True})
+        back = decode_poll(encode_poll(p))
+        assert back == p, name
+
+
+def test_sensor_flags_are_the_last_two_bytes():
+    """Must match mode_executor.c: slf3s_flags little-endian at [34..35]."""
+    s = Sensor(*([0] * 16), slf3s_flags=0x0021)
+    payload = encode_sensor(s)
+    assert len(payload) == 36
+    assert payload[34:36] == bytes([0x21, 0x00])
+    assert payload[:34] == bytes(34)

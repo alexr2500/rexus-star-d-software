@@ -24,7 +24,7 @@ esp_err_t spi_interface_init(void)
     memset(&cfg, 0, sizeof cfg);
     cfg.mosi_io_num     = PIN_SPI_MOSI;
     cfg.miso_io_num     = PIN_SPI_MISO;
-    cfg.sclk_io_num     = PIN_SPI_SCK;
+    cfg.sclk_io_num     = PIN_SPI_CLK;
     cfg.quadwp_io_num   = -1;          /* not used: plain 4-wire SPI */
     cfg.quadhd_io_num   = -1;
     cfg.max_transfer_sz = SENSOR_MAX_TRANSFER_SZ;

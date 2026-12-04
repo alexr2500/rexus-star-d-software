@@ -50,8 +50,8 @@ typedef struct {
 static bme_ctx_t ctx[BME_COUNT];
 
 static const gpio_num_t CS_PIN[BME_COUNT] = {
-    [BME_INTERNAL] = PIN_CS_BME280_IN,
-    [BME_EXTERNAL] = PIN_CS_BME280_OUT,
+    [BME_INTERNAL] = PIN_CS_BME_ONCHIP,
+    [BME_EXTERNAL] = PIN_CS_BME_OFFCHIP,
 };
 
 /* ---- bus helpers ------------------------------------------------------ */

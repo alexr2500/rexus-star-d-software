@@ -3,9 +3,9 @@
 #include "driver/gpio.h"
 
 /* Number of consecutive identical samples needed before the filtered
-   level changes. At a 10 ms control-loop period this is a 50 ms filter:
-   long enough to reject harness noise, short enough that LO is seen well
-   inside the SED's timing budget. */
+   level changes. rs422_sample() runs once per control cycle, which is
+   LOOP_PERIOD_MS = 100 ms, so this is a 500 ms filter: an SOE edge
+   reaches the injection logic about half a second after the wire. */
 #define DEBOUNCE_SAMPLES 5
 
 typedef struct {
@@ -23,10 +23,11 @@ static flag_t flags[3];   /* [0] LO, [1] SOE, [2] SODS */
 static bool lo_ever = false;
 
 /* Reads one pin and converts the electrical level into "asserted".
-   The flags sink current when active, so asserted is LOW. The internal
-   pull-up is what makes the inactive state read as HIGH -- on this board
-   revision there is no external pull-up and no optocoupler, so if the
-   pull-up is ever disabled these lines float and read as noise. */
+   The flags arrive through VO615A optocouplers on the power board, whose
+   open-collector outputs pull the line LOW when the flag is active and
+   have a 3k3 pull-up to +3.3V otherwise. The internal pull-up stays on so
+   that a bench setup without the power board reads "inactive" rather
+   than floating noise. */
 static bool pin_asserted(gpio_num_t pin)
 {
     return gpio_get_level(pin) == REXUS_FLAG_ACTIVE_LEVEL;

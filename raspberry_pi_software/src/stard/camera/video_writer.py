@@ -192,6 +192,11 @@ class VideoWriter:
             f.write(f"width={SENSOR_SIZE[0]}\n")
             f.write(f"height={SENSOR_SIZE[1]}\n")
             f.write(f"format={PIXEL_FORMAT}\n")
+            # Rows are padded: read stride_y bytes per Y row and
+            # stride_uv per U/V row, then crop to width.
+            f.write(f"stride_y={frame.stride}\n")
+            f.write(f"stride_uv={frame.stride // 2}\n")
+            f.write(f"frame_bytes={len(frame.buffer)}\n")
             f.write(f"first_frame_number={frame.frame_count}\n")
             f.write(f"first_mission_time_ms={frame.mission_time_ms}\n")
             f.write(f"time_ref={frame.time_ref.name}\n")

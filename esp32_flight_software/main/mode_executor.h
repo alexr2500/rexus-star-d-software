@@ -57,8 +57,29 @@ uint8_t mode_executor_test_failures(void);
    dispense is finished. */
 uint32_t mode_executor_dispense_remaining(void);
 
-/* Latched true once the stepper has been commanded at all; mirrors the
-   stepper_motor_activation field in the telemetry packet. */
-bool mode_executor_stepper_activated(void);
+/* What the downlink reports, in TelemetryPacket.injection_state. The
+   values are on the wire: append, never renumber. */
+typedef enum {
+    INJECTION_NOT_TRIGGERED = 0,   /* no SOE edge in NE yet                */
+    INJECTION_IN_PROGRESS   = 1,   /* pulse train running                  */
+    INJECTION_COMPLETE      = 2,   /* train finished, driver current off   */
+    INJECTION_ABORTED       = 3,   /* will not (or no longer) inject this
+                                      boot: train failed to start, left NE
+                                      mid-train, or SOE was already high on
+                                      entry to NE (e.g. after a reboot)    */
+} injection_state_t;
+
+injection_state_t mode_executor_injection_state(void);
+
+/* ---- in-flight focus return ------------------------------------------ */
+
+typedef enum {
+    FOCUS_RETURN_WAITING = 0,   /* not yet due                           */
+    FOCUS_RETURN_MOVING  = 1,
+    FOCUS_RETURN_DONE    = 2,
+    FOCUS_RETURN_SKIPPED = 3,   /* no stored position, or the move failed */
+} focus_return_t;
+
+focus_return_t mode_executor_focus_return_state(void);
 
 #endif /* MODE_EXECUTOR_H */

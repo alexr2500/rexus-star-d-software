@@ -13,7 +13,10 @@
 #include "telemetry.h"
 #include "watchdog.h"
 #include "mode_executor.h"
+#include "focus.h"
+#include "ground_console.h"
 
+#include "nvs_flash.h"
 #include "crc16.h"
 #include "spi_interface.h"
 #include "spi_pi_link.h"
@@ -56,7 +59,36 @@ static bool power_on_self_test(void)
         ESP_LOGW(TAG, "one or more sensors did not initialise");
     }
 
+    /* The stored focus position is set during integration, possibly days
+       before flight. Missing or corrupt, the in-flight return has nowhere
+       to go and every image is out of focus -- so it is LOUD (latched
+       error bit on the downlink, error on the console), but not fatal:
+       blocking the mode machine would also cost the injection.
+       focus_init() never moves the motor. */
+    if (focus_init() != ESP_OK) {
+        error_raise(ERR_BIT_CONFIG_LOAD);
+        ESP_LOGE(TAG, "POST: focus position NOT AVAILABLE -- see above");
+    }
+
     return ok;
+}
+
+/* NVS holds the stored focus position. The partition survives a normal
+   reflash (idf.py flash); idf.py erase-flash destroys it. */
+static void nvs_init(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        /* Unreadable as it stands. Erasing loses the focus position,
+           which the POST then reports; not erasing would lose it too. */
+        ESP_LOGE(TAG, "NVS unusable (%s): ERASING -- the stored focus "
+                      "position is lost", esp_err_to_name(err));
+        (void)nvs_flash_erase();
+        err = nvs_flash_init();
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS init failed: %s", esp_err_to_name(err));
+    }
 }
 
 void app_main(void)
@@ -89,12 +121,18 @@ void app_main(void)
         ESP_LOGE(TAG, "Pi SPI link failed to initialise");
     }
 
-    /* 5. Devices and the modules that judge them. */
+    /* 5. Devices and the modules that judge them. NVS before the POST:
+          the focus position is part of what it checks. */
+    nvs_init();
     post_passed = power_on_self_test();
     health_monitor_init();
     temperature_control_init();
     mode_executor_init();
     telemetry_init();
+
+    /* Ground-only, and inert once flight is confirmed. Started after the
+       focus module it drives. */
+    ground_console_init();
 
     /* 6. Only now is a mode meaningful. */
     software_mode_set(MODE_SU);
@@ -152,6 +190,14 @@ void app_main(void)
                           inputs.soe,
                           inputs.flight_confirmed);
 
+        /* Ground console: executes at most one typed command, and only
+           in SU/NG before flight. Latches itself off at flight. */
+        ground_console_service(next, inputs.flight_confirmed);
+
+        /* Saves the focus position after a move, outside the step timer
+           and never while the pump runs. */
+        focus_service();
+
         /* --- outputs -------------------------------------------------- */
         camera_status_t  cam  = CAM_UNKNOWN;
         uint8_t          ssd  = SSD_VALUE_UNKNOWN;
@@ -162,6 +208,7 @@ void app_main(void)
             telemetry_set_camera_status(cam);
             telemetry_set_ssd_free_gb(ssd);
         }
+        telemetry_set_injection_state((uint8_t)mode_executor_injection_state());
         telemetry_task();
 
         /* --- housekeeping --------------------------------------------- */

@@ -5,7 +5,9 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
-/* LSM6DSM (U4) on the shared sensor SPI bus, INT1 on GPIO18. */
+/* LSM6DSM (U5) on the shared sensor SPI bus. Polled: its INT1 and INT2
+   pins are unconnected on this board revision, so there is no
+   data-ready signal to wait on. */
 
 typedef struct {
     int16_t ax, ay, az;   /* raw accelerometer counts */
@@ -22,10 +24,6 @@ esp_err_t imu_driver_init(void);
 /* Reads all six axes in one burst. Returns ESP_OK and fills *out, or an
    error with *out untouched. */
 esp_err_t imu_driver_read(imu_sample_t *out);
-
-/* True when a new sample is waiting. Reads the INT1 pin, which costs no
-   SPI traffic — unlike polling STATUS_REG. */
-bool imu_driver_data_ready(void);
 
 /* WHO_AM_I as read at init. 0x6A means the part answered correctly;
    0x00 or 0xFF almost always means the bus or the CS line is wrong. */

@@ -5,8 +5,8 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
-/* Honeywell ABP series board-mount pressure sensor, off-board on J1:
-     SCK  J1.3   MISO J1.4   CS J1.5   (no MOSI -- the part is read-only)
+/* Honeywell ABP series board-mount pressure sensor, off-board on J3:
+     SCK  J3.3   MISO J3.4   CS J3.5   (no MOSI -- the part is read-only)
    Measures pressure in the microfluidic system (SED table 4.5).
 
    The ABP is read-only in the strict sense: there is no register map and
@@ -31,8 +31,10 @@ esp_err_t abp_driver_init(void);
  *   *out_temp_centi_c  internal temperature in 0.01 C, or left alone on a
  *                      part without the temperature option
  * Either pointer may be NULL. Returns ESP_OK only when the status bits
- * say NORMAL; on anything else *out_* are untouched and the reason is
- * available from abp_driver_last_status().
+ * say NORMAL AND the counts are inside ABP_PLAUSIBLE_MIN..MAX; on
+ * anything else *out_* are untouched. A bad status returns
+ * ESP_ERR_INVALID_RESPONSE (reason in abp_driver_last_status()); an
+ * implausible count returns ESP_ERR_INVALID_STATE.
  *
  * RAW COUNTS, deliberately. The counts-to-pascals transfer function needs
  * the part's pressure range, which is encoded in the part number and is
@@ -60,6 +62,22 @@ abp_status_t abp_driver_last_status(void);
  */
 #define ABP_COUNTS_MIN      1638
 #define ABP_COUNTS_MAX      14746
+
+/* ---- plausibility --------------------------------------------------------
+ * A disconnected part reads as all zeros, and 0x00 decodes as status
+ * NORMAL with 0 counts -- a confident, wrong zero. So abp_driver_read()
+ * rejects counts that no working part can produce.
+ *
+ * The window is NOT 1638..14746. Those are the ideal outputs at Pmin and
+ * Pmax; the datasheet's Total Error Band is +-1.5 %FSS (FSS = 14746 - 1638
+ * = 13108 counts), so a healthy part AT Pmin may read as low as 1441, and
+ * a gauge sensor sitting at zero pressure is exactly that case. Rejecting
+ * from 1638 would latch ERR_BIT_ABP on a working sensor at rest.
+ * Anything outside 1441..14943 is either a dead bus or pressure outside
+ * the part's rated range; both are reported as a fault. */
+#define ABP_TEB_COUNTS      197      /* 1.5 % of 13108, rounded up */
+#define ABP_PLAUSIBLE_MIN   (ABP_COUNTS_MIN - ABP_TEB_COUNTS)   /* 1441  */
+#define ABP_PLAUSIBLE_MAX   (ABP_COUNTS_MAX + ABP_TEB_COUNTS)   /* 14943 */
 
 #define ABP_RANGE_MIN_PA    0        /* TODO: confirm from the part number */
 #define ABP_RANGE_MAX_PA    34474    /* TODO: placeholder = 5 psi gauge     */

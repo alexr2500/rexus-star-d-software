@@ -5,7 +5,7 @@
 #include "esp_err.h"
 
 /* I2C bus and the one device on it: the Sensirion SLF3S-1300F liquid flow
-   sensor, off-board on J4 (SDA on J4.2, SCL on J4.5).
+   sensor, off-board on J10 (SDA on J10.2, SCL on J10.5).
    It is the only I2C device on this board; everything else is SPI. */
 
 /* Brings up the bus and puts the sensor into continuous measurement. */
@@ -23,8 +23,14 @@ esp_err_t i2c_interface_read_flow(int16_t *flow_raw,
 #define SLF3S_SCALE_FLOW_WATER  500   /* counts per ml/min, water calibration */
 #define SLF3S_SCALE_TEMP        200   /* counts per degree C */
 
-/* Flag bits inside the third word, per the SLF3S datasheet. */
-#define SLF3S_FLAG_AIR_IN_LINE  0x0002u
-#define SLF3S_FLAG_HIGH_FLOW    0x0004u
+/* Flag bits inside the third word, SLF3S-1300F datasheet v1.1 sections
+   3.3.1 and 3.3.2. Both failure flags latch in the sensor until read, so
+   a 10 Hz poll sees any event in the last 100 ms. The Pi decodes the same
+   bits: raspberry_pi_software/src/stard/links/protocol.py SLF3S_FLAG_*. */
+#define SLF3S_FLAG_AIR_IN_LINE  0x0001u   /* bit 0 */
+#define SLF3S_FLAG_HIGH_FLOW    0x0002u   /* bit 1 -- also fires at the
+                                             leading and trailing edge of
+                                             a bubble */
+#define SLF3S_FLAG_SMOOTHING    0x0020u   /* bit 5, exponential smoothing */
 
 #endif /* I2C_INTERFACE_H */

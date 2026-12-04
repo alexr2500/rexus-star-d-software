@@ -4,10 +4,14 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Hysteresis control of the three heater enables, driven from the PT100.
+/* Hysteresis control of the heater channels, driven from the PT100.
+ *
+ * The board has four independent MOSFET channels. Every channel that is
+ * not identified as an LED in board_pins.h is a heater, and all heater
+ * channels switch together as one zone (gpio_driver_heaters_set).
  *
  * Hysteresis, not PID. The SED mentions PID in the thermal chapter, but
- * the hardware is three on/off MOSFET channels with no current control,
+ * the hardware is on/off MOSFET channels with no current control,
  * so there is nothing for a PID to modulate -- the only reachable duty
  * cycles are 0 and 1. The SED thermal section should be corrected to say
  * bang-bang with a 2 K deadband. */

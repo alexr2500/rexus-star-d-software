@@ -25,7 +25,7 @@ class FakeClock:
 
 
 def a_sensor() -> messages.Sensor:
-    return messages.Sensor(*([1] * 16))
+    return messages.Sensor(*([1] * 17))
 
 
 def test_rollover_creates_a_new_file_at_max_rows(tmp_path):
@@ -71,3 +71,26 @@ def test_first_file_is_shortened_by_the_phase_offset(tmp_path):
     with open(files[0], newline="") as f:
         rows = list(csv.reader(f))
     assert len(rows) - 1 == ROWS_10HZ - OFFSET_SYSTEM     # minus the header
+
+
+def test_sensor_csv_expands_the_slf3s_flags(tmp_path):
+    """Raw flags kept in hex, and the bubble flag given its own column so
+    a post-flight look at flow does not need a decoder."""
+    logger = SensorCsvLogger(str(tmp_path), FakeClock(),
+                             lambda: protocol.TimeRef.TIME_MISSION)
+    s = a_sensor()
+    s.slf3s_flags = protocol.SLF3S_FLAG_AIR_IN_LINE | protocol.SLF3S_FLAG_SMOOTHING
+    logger.write_row(s)
+    s = a_sensor()
+    s.slf3s_flags = protocol.SLF3S_FLAG_HIGH_FLOW
+    logger.write_row(s)
+    logger.close()
+
+    (path,) = tmp_path.iterdir()
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert rows[0]["slf3s_flags"] == "0x0021"
+    assert rows[0]["slf3s_air_in_line"] == "1"
+    assert rows[0]["slf3s_high_flow"] == "0"
+    assert rows[1]["slf3s_air_in_line"] == "0"
+    assert rows[1]["slf3s_high_flow"] == "1"

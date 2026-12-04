@@ -145,6 +145,7 @@ def _build_sensor(sim_t: float) -> messages.Sensor:
         imu_gyro_y=0,
         imu_gyro_z=0,
         status_error_flag=0,
+        slf3s_flags=0,
     )
 
 
@@ -652,7 +653,7 @@ def main() -> None:
         return FakePicamera2(speed=args.speed)
 
     computer = stard_main.SoftwarePiComputer(
-        port=loop, data_root=out_dir, picamera_factory=picamera_factory)
+        spi=loop, data_root=out_dir, picamera_factory=picamera_factory)
 
     state = {
         "mode": protocol.SoftwareMode.MODE_SU,

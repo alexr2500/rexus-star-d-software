@@ -18,6 +18,13 @@ from stard.links import protocol
 SENSOR_SIZE = (1640, 1232)  # allows the full sensor size. Frame rate is 41.85fps
 PIXEL_FORMAT = "YUV420"
 
+# Bytes per row in the buffer, which is NOT the width: libcamera pads
+# each row for DMA alignment. Measured on the flight Pi at 1640 wide:
+# Y rows are 1664 bytes, U and V rows 832. Used only if picamera2 does
+# not report the stride itself. A decoder that assumes stride == width
+# shears every frame, so the value goes into each video sidecar.
+STRIDE_Y_FALLBACK = 1664
+
 # FrameDurationLimits is microseconds per frame. Setting min == max pins
 # the rate rather than letting the ISP vary it with exposure.
 FRAME_DURATION_NE_US = 23895      # 41.85 fps
@@ -51,6 +58,7 @@ class Frame:
     sensor_timestamp_ns: int
     frame_count: int               # counter since start()
     rotation_limit: int
+    stride: int = STRIDE_Y_FALLBACK  # Y bytes per row; U/V rows are half
 
 
 class CameraControl:
@@ -78,12 +86,42 @@ class CameraControl:
             buffer_count=BUFFER_COUNT,
         )
         self._picam.configure(self._config)     # applies the settings written above; configure the cam based on the defined constants
+        self._stride = self._read_stride()
 
         self._running = False                   # initialize the variables
         self._frame_number = 0
         self._last_sensor_timestamp_ns = 0
         self._frames_without_advance = 0
         self._capture_errors = 0
+
+
+    def _read_stride(self) -> int:
+        """Y row pitch as configured, from picamera2 if it says.
+
+        configure() fills in the aligned stride; the live configuration
+        is the authority, the dict passed in is the second choice.
+        """
+        candidates = []
+        try:
+            candidates.append(self._picam.camera_configuration()["main"])
+        except Exception:
+            pass
+        try:
+            candidates.append(self._config["main"])
+        except Exception:
+            pass
+        for main in candidates:
+            try:
+                stride = int(main["stride"])
+            except Exception:
+                continue
+            if stride >= SENSOR_SIZE[0]:
+                return stride
+        return STRIDE_Y_FALLBACK
+
+    def stride(self) -> int:
+        """Bytes per Y row in every captured buffer."""
+        return self._stride
 
 
     def start(self) -> None:
@@ -121,7 +159,7 @@ class CameraControl:
                 self._frames_without_advance = 0
             self._last_sensor_timestamp_ns = sensor_ts
             self._frame_number += 1
-            return Frame(buffer=buf, mission_time_ms=self._time_source(), time_ref=self._time_ref_source(), sensor_timestamp_ns=sensor_ts, frame_count=self._frame_number, rotation_limit=self._rotation_limit)   # returns a constructed frame
+            return Frame(buffer=buf, mission_time_ms=self._time_source(), time_ref=self._time_ref_source(), sensor_timestamp_ns=sensor_ts, frame_count=self._frame_number, rotation_limit=self._rotation_limit, stride=self._stride)   # returns a constructed frame
         finally:
             request.release()   # releases the buffer count block
 

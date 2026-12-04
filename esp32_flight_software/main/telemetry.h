@@ -84,8 +84,14 @@ typedef struct __attribute__((packed)) {
     int16_t  abp_pressure;
 
     /* --- payload: system health --- */
-    uint16_t voltage_mV;                 /* main PCB voltage, millivolts (unsigned: never negative) */
-    uint8_t  stepper_motor_activation;   /* 0/1, latched once confirmed after SOE */
+    uint16_t pot_raw;                    /* potentiometer, raw 12-bit ADC counts. Was
+                                            voltage_mV, which had no source on this
+                                            board and was always 0. Same size and
+                                            offset, so the layout is unchanged. */
+    uint8_t  injection_state;            /* injection_state_t (mode_executor.h):
+                                            0 not triggered, 1 in progress,
+                                            2 complete, 3 aborted. Was the 0/1
+                                            stepper_motor_activation, which nothing set. */
     uint8_t  ssd_free_gb;                 /* ssd_free_gb    0xFF = unknown */
     uint8_t  camera_status;              /* camera_status_t */
     uint32_t status_error_flag;          /* bitmask, see error_manager.h enum. Extra bytes serve as status flags for indications */
@@ -115,6 +121,6 @@ void telemetry_task(void);
 void telemetry_set_mode(software_mode_t mode);
 void telemetry_set_camera_status(camera_status_t status);
 void telemetry_set_ssd_free_gb(uint8_t free_gb);
-void telemetry_set_stepper_activation(bool active);
+void telemetry_set_injection_state(uint8_t state);
 
 #endif

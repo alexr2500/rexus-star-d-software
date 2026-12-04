@@ -21,9 +21,17 @@ Differences from the UART version that matter:
     busy Pi from a dead one. Slow commands run on a worker thread and
     report RESULT_PENDING.
 
-  * The handshake line is not optional. Clocking while the slave has
-    no buffer armed shifts out whatever was last in its DMA buffer --
-    stale data with a valid CRC, which is worse than noise.
+  * There is no handshake line on the flight hardware: J5 carries only
+    CS, SCLK, MOSI and MISO (PIN_RASP_HANDSHAKE is -1 in board_pins.h),
+    so __main__ passes handshake=None and the Pi clocks blind. Clocking
+    a slave with no buffer armed reads zeros, which _handle_frame drops
+    as "no frame" (no sync bytes). What a handshake would have caught:
+    the ESP32 re-arms the SAME buffer after every transaction and only
+    its 10 Hz main loop replaces the contents, so when the two clocks
+    beat, one frame is occasionally received twice, with a valid CRC.
+    Harmless for COMMAND (seq dedup); a duplicate SENSOR_DATA row or a
+    POLL whose time anchor is up to 100 ms old until the next one. The
+    handshake parameter stays for a board revision that routes the line.
 
 See docs/interfaces/spi_esp32_pi.md.
 """

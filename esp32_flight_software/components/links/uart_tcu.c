@@ -7,11 +7,11 @@
 #include "freertos/FreeRTOS.h"
 #include <string.h>
 
-/* UART1, not UART0. UART0 is the ROM console, and on this board revision
-   the console pins and the transceiver pins are the same two wires -- see
-   board_pins.h, PIN_RS422_RX / PIN_RS422_TX. The IDF console must be set
-   to USB Serial/JTAG (menuconfig: ESP_CONSOLE_USB_SERIAL_JTAG) or the
-   bootloader will drive the transceiver's RO output every reset. */
+/* UART1, not UART0, routed through the GPIO matrix onto the UART0 pins.
+   The transceiver sits on GPIO43/44 (U0TXD/U0RXD), which the ROM also
+   uses for its boot banner, so the IDF console must stay on USB
+   Serial/JTAG (menuconfig: ESP_CONSOLE_USB_SERIAL_JTAG) and UART0 must
+   stay free of application traffic. */
 #define TCU_UART_PORT       UART_NUM_1
 #define TCU_RX_BUF_SZ       512
 #define TCU_TX_BUF_SZ       1024
@@ -51,10 +51,9 @@ esp_err_t uart_tcu_init(void)
     err = uart_param_config(TCU_UART_PORT, &cfg);
     if (err != ESP_OK) return err;
 
-    /* Pins assigned explicitly through the GPIO matrix rather than using
-       the default UART0 mapping, because the schematic wires RO and DI
-       the opposite way round from the usual convention. If hardware
-       swaps the two nets, these two arguments swap back. */
+    /* Pins assigned explicitly through the GPIO matrix. On this board
+       revision TX is GPIO43 -> IC2 DI and RX is GPIO44 <- IC2 RO, the
+       conventional way round (the previous revision had them swapped). */
     err = uart_set_pin(TCU_UART_PORT, PIN_RS422_TX, PIN_RS422_RX,
                        UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     if (err != ESP_OK) return err;

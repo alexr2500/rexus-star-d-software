@@ -33,7 +33,7 @@ PROTO_MAX_PAYLOAD = 42      # SPI_FRAME_LEN - PROTO_OVERHEAD_BYTES
 # and discards the padding, so no length negotiation is needed.
 SPI_FRAME_LEN = 48
 
-assert 34 + PROTO_OVERHEAD_BYTES <= SPI_FRAME_LEN, \
+assert 36 + PROTO_OVERHEAD_BYTES <= SPI_FRAME_LEN, \
     "SENSOR_DATA no longer fits one SPI transaction"
 
 SPI_BUS = 0                 # /dev/spidev0.0
@@ -77,7 +77,7 @@ class MessageId(IntEnum):
 LEN_POLL = 8
 LEN_COMMAND = 2
 LEN_STATUS = 4
-LEN_SENSOR_DATA = 34        # fixed, so a truncated payload is rejected
+LEN_SENSOR_DATA = 36        # fixed, so a truncated payload is rejected
 LEN_IDLE = 0
 
 # ------------------------------------------------------ 5. Enum catalogue
@@ -158,6 +158,13 @@ BME_PRESSURE_SCALE_PA = 2.0
 BME_HUMIDITY_SCALE_RH = 0.01
 PT100_TEMP_SCALE_C = 0.01
 SLF3S_FLOW_SCALE = 0.002
+
+# SLF3S signaling flags, the third word of every measurement (datasheet
+# section 5.1). Carried raw in SENSOR_DATA.slf3s_flags; 0 when the
+# sensor read failed (ERR_BIT_SLF3S says which).
+SLF3S_FLAG_AIR_IN_LINE = 0x0001   # bubble at the sensor: flow is invalid
+SLF3S_FLAG_HIGH_FLOW = 0x0002     # flow beyond the calibrated range
+SLF3S_FLAG_SMOOTHING = 0x0020     # exponential smoothing active
 
 # ------------------------------------------------------------ 8. Timing
 

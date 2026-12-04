@@ -20,7 +20,7 @@
                                        boundary without a length prefix */
 #define PROTO_SYNC1          0x55
 #define PROTO_OVERHEAD_BYTES 6      /* 2 sync + 1 ID + 1 length + 2 CRC */
-#define PROTO_MAX_PAYLOAD    42     /* largest defined payload is 34 bytes;
+#define PROTO_MAX_PAYLOAD    42     /* largest defined payload is 36 bytes;
                                        the ceiling is SPI_FRAME_LEN minus
                                        overhead, asserted at the bottom */
 
@@ -52,7 +52,8 @@ typedef enum {
 #define LEN_POLL         8
 #define LEN_COMMAND      2
 #define LEN_STATUS       4
-#define LEN_SENSOR_DATA  34
+#define LEN_SENSOR_DATA  36      /* 34 + slf3s_flags; messages.py's
+                                   SENSOR_DATA_FORMAT must match */
 #define LEN_IDLE         0
 
 /* ===================================================================== *
@@ -153,7 +154,7 @@ typedef enum {
  * master: it decides the content of every frame; the Pi only turns the
  * crank at a fixed rate.
  *
- * J3 carries four wires -- CS, CLK, MOSI, MISO -- and no handshake line,
+ * J5 carries four wires -- CS, CLK, MOSI, MISO -- and no handshake line,
  * so the ESP cannot tell the Pi "my buffer is armed". The link therefore
  * runs one cycle behind: what the ESP loads now is read on the NEXT
  * transaction. See spi_pi_link.h.
