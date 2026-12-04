@@ -119,7 +119,7 @@ Payload length: 36 bytes
 
 | Parameter | Value | Rationale |
 |---|---|---|
-| Baud rate | 115200 | 8N1. Matches the REXUS TCU link rate. |
+| Baud rate | 38400 | 8N1. Matches the REXUS TCU link rate. |
 | `SENSOR_DATA` period | 100 ms | 10 Hz, matches CSV logging cadence |
 | `POLL` period | 1000 ms | 1 Hz, matches telemetry downlink cadence |
 | Reply timeout | 50 ms | ~25× nominal round trip; absorbs Linux scheduling jitter |
