@@ -14,10 +14,11 @@ typedef struct {
     int16_t gx, gy, gz;   /* raw gyroscope counts     */
 } imu_sample_t;
 
-/* Scale at the configured full scale. Kept here so sensors.c and the
-   ground station convert with the same numbers rather than two copies. */
-#define IMU_ACCEL_MG_PER_LSB    0.488f    /* +-16 g  */
-#define IMU_GYRO_MDPS_PER_LSB   70.0f     /* +-2000 dps */
+/* Scale at the configured full scale: IMU_ACCEL_SCALE_MG and
+   IMU_GYRO_SCALE_MDPS in protocol.h, the one copy the Pi mirrors.
+   imu_driver.c asserts at compile time that the CTRL1_XL / CTRL2_G values
+   it writes select exactly those full scales. (This header used to carry
+   a second, unused copy of the two numbers; removed so they cannot drift.) */
 
 esp_err_t imu_driver_init(void);
 

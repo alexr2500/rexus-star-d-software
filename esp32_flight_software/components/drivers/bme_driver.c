@@ -20,10 +20,27 @@
 #define BME_RESET_WORD      0xB6
 
 /* ctrl_hum  = 0x01 : osrs_h x1
-   ctrl_meas = 0x57 : osrs_t x2 (010), osrs_p x16 (101), mode normal (11)
+   ctrl_meas = 0x57 : osrs_t x2 (010), osrs_p x16 (101), mode NORMAL (11)
    config    = 0x10 : t_sb 0.5 ms (000), IIR filter 16 (100), spi3w off
    Pressure gets the heavy oversampling because it is the measurement the
-   vessel-integrity check depends on. */
+   vessel-integrity check depends on. Normal mode is the one the datasheet
+   recommends with the IIR filter (section 3.3.4), and it is what
+   ctrl_meas[1:0] = 11 selects.
+
+   Typical RMS noise at these settings, BME280 datasheet rev 1.23:
+     temperature  0.004 C    osrs_t x2              (Table 14, no filter)
+     pressure     0.2 Pa     osrs_p x16 / osrs_t x2, IIR 16   (Table 12)
+     humidity     0.07 %RH   osrs_h x1              (Table 11)
+   The IIR filter lowers the temperature noise further; the datasheet does
+   not give a figure for that.
+
+   Measurement time (section 9.1, maximum):
+     1.25 + 2.3*2 + (2.3*16 + 0.575) + (2.3*1 + 0.575) = 46.1 ms
+   plus t_sb 0.5 ms: a new sample about every 47 ms, ~21 Hz, so the 10 Hz
+   control loop always reads a fresh one. The first sample after init is
+   ready ~47 ms after ctrl_meas is written (the POST waits for it). Writing
+   the config register resets the IIR filter, and the first sample after
+   that passes through unfiltered (section 3.4.4), so it is valid at once. */
 #define BME_CTRL_HUM_VAL    0x01
 #define BME_CTRL_MEAS_VAL   0x57
 #define BME_CONFIG_VAL      0x10
@@ -45,6 +62,8 @@ typedef struct {
     bme_calib_t         cal;
     int32_t             t_fine;
     bool                present;
+    uint8_t             chip_id;   /* as read at init */
+    bme_post_t          post;      /* outcome of init */
 } bme_ctx_t;
 
 static bme_ctx_t ctx[BME_COUNT];
@@ -227,10 +246,23 @@ static uint32_t compensate_H(bme_ctx_t *c, int32_t adc_H)
 
 /* ---- public API ------------------------------------------------------- */
 
+/* dig_T1 and dig_P1 are unsigned and never 0x0000 or 0xFFFF on a working
+   part. All-zero or all-ones trimming means the SPI read failed (MISO stuck
+   low or high), and compensating with it gives confident nonsense rather
+   than an obvious error. The Bosch self-test makes the same kind of check
+   ("trimming data out of bound", datasheet section 10.2, code 20). */
+static bool trimming_sane(const bme_calib_t *cal)
+{
+    return cal->dig_T1 != 0x0000u && cal->dig_T1 != 0xFFFFu
+        && cal->dig_P1 != 0x0000u && cal->dig_P1 != 0xFFFFu;
+}
+
 static esp_err_t init_one(bme_id_t id)
 {
     bme_ctx_t *c = &ctx[id];
     c->present = false;
+    c->chip_id = 0;
+    c->post    = BME_POST_BUS_ERROR;
 
     esp_err_t err = spi_interface_add_device(CS_PIN[id], BME_SPI_CLOCK_HZ,
                                              BME_SPI_MODE, &c->dev);
@@ -238,11 +270,22 @@ static esp_err_t init_one(bme_id_t id)
 
     uint8_t chip_id = 0;
     err = reg_read(c, BME_REG_ID, &chip_id, 1);
-    if (err != ESP_OK)          return err;
-    if (chip_id != BME_CHIP_ID) return ESP_ERR_NOT_FOUND;
+    if (err != ESP_OK) return err;
+    c->chip_id = chip_id;
+    if (chip_id != BME_CHIP_ID) {
+        /* Notably 0x58, a BMP280: same footprint, same pressure and
+           temperature registers, no humidity. Its "humidity" would be
+           meaningless, so the device is refused outright. */
+        c->post = BME_POST_WRONG_CHIP;
+        return ESP_ERR_NOT_FOUND;
+    }
 
     err = read_calibration(c);
     if (err != ESP_OK) return err;
+    if (!trimming_sane(&c->cal)) {
+        c->post = BME_POST_BAD_TRIMMING;
+        return ESP_ERR_INVALID_RESPONSE;
+    }
 
     /* ctrl_hum must be written BEFORE ctrl_meas: a change to ctrl_hum
        only takes effect when ctrl_meas is written afterwards. Written in
@@ -255,7 +298,42 @@ static esp_err_t init_one(bme_id_t id)
     if (err != ESP_OK) return err;
 
     c->present = true;
+    c->post    = BME_POST_OK;
     return ESP_OK;
+}
+
+bme_post_t bme_driver_post(bme_id_t id)
+{
+    if ((unsigned)id >= (unsigned)BME_COUNT) return BME_POST_NOT_RUN;
+    return ctx[id].post;
+}
+
+uint8_t bme_driver_chip_id(bme_id_t id)
+{
+    if ((unsigned)id >= (unsigned)BME_COUNT) return 0;
+    return ctx[id].chip_id;
+}
+
+const char *bme_driver_chip_name(uint8_t chip_id)
+{
+    /* Datasheet Table 17. 0x00 / 0xFF are what a dead bus reads. */
+    switch (chip_id) {
+    case 0x60: return "BME280";
+    case 0x58: return "BMP280 (no humidity sensor)";
+    case 0x56:
+    case 0x57: return "BMP280 engineering sample (no humidity sensor)";
+    case 0x00:
+    case 0xFF: return "no device answering (bus, CS or power fault)";
+    default:   return "unknown device";
+    }
+}
+
+bool bme_driver_plausible(int32_t temperature_centi_c, uint32_t pressure_pa)
+{
+    return temperature_centi_c >= BME_PLAUSIBLE_T_MIN_CENTI_C
+        && temperature_centi_c <= BME_PLAUSIBLE_T_MAX_CENTI_C
+        && pressure_pa >= BME_PLAUSIBLE_P_MIN_PA
+        && pressure_pa <= BME_PLAUSIBLE_P_MAX_PA;
 }
 
 esp_err_t bme_driver_init(void)
@@ -302,6 +380,11 @@ esp_err_t bme_driver_read(bme_id_t id, bme_sample_t *out)
        answer, so reject them here. */
     if (adc_T == 0x80000 || adc_P == 0x80000) return ESP_ERR_INVALID_RESPONSE;
 
+    /* Unit conversion, the first link of the scale chain that ends on the
+       ground (pinned end to end by test/host/test_sensors.c):
+         compensate_P: 0.01 Pa  -> / 100      -> Pa        (bme_sample_t)
+         compensate_H: Q22.10   -> * 100/1024 -> 0.01 %RH  (bme_sample_t)
+       sensors.c then turns Pa into BME_PRESSURE_SCALE_PA counts. */
     out->temperature_centi_c = compensate_T(c, adc_T);          /* must be first */
     out->pressure_pa         = compensate_P(c, adc_P) / 100u;   /* 0.01 Pa -> Pa */
     out->humidity_centi_pct  = (adc_H == 0x8000)

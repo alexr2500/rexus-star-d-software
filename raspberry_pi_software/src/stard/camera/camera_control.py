@@ -48,6 +48,15 @@ ROTATION_S_IDLE = 300
 FRAME_LIMIT_NE = round(ROTATION_S_NE * 41.85)      # 1256 (frame limit)
 FRAME_LIMIT_IDLE = ROTATION_S_IDLE * 4             # 1200
 
+# While recording is gated off the camera stays started, and the capture
+# thread takes one frame this often and throws it away. Nothing reaches
+# the writer. Without it status() would sit at CAM_UNKNOWN for the hours
+# on the pad before SODS, and the ESP turns anything but CAM_OK into
+# ERR_BIT_CAM_STATUS -- a permanent false alarm that would also hide a
+# real camera fault. With it, a stalled sensor is still noticed while idle
+# (STALL_THRESHOLD_FRAMES health frames, ~20 s).
+HEALTH_FRAME_INTERVAL_S = 1.0
+
 
 @dataclass
 class Frame:
@@ -70,7 +79,11 @@ class CameraControl:
         time_ref_source: Callable[[], protocol.TimeRef],
         picamera_factory=None,
     ) -> None:
-        self._current_mode = protocol.SoftwareMode.MODE_SU
+        # Recording gate. OFF until the link says otherwise: the Pi never
+        # records before it is told to (spi_link defaults to OFF too).
+        self._rate = protocol.CameraRate.OFF
+        self._sods_active = False
+        self._capturing = False
         self._rotation_limit = FRAME_LIMIT_IDLE
         self._time_source = time_source
         self._time_ref_source = time_ref_source
@@ -178,17 +191,41 @@ class CameraControl:
             return self._running
 
 
-    def set_mode(self, mode: protocol.SoftwareMode) -> None:
-        """Full frame rate during the experiment, idle rate otherwise."""
-        if self._current_mode == mode:
+    def set_rate(self, rate: protocol.CameraRate, sods_active: bool) -> None:
+        """Recording gate and cadence, straight from the ESP's POLL.
+
+        Frames reach the writer only when SODS is active AND the rate is
+        not OFF. Otherwise the camera stays started and the thread keeps
+        running -- turning recording back on is then immediate, with no
+        libcamera re-init to fail mid-flight -- but nothing is written.
+
+        HIGH is the experiment cadence (41.85 fps, short files); SLOW is
+        the ground/standby cadence (4 fps). Called every loop iteration:
+        an unchanged value costs one comparison and touches nothing.
+        """
+        if rate == self._rate and sods_active == self._sods_active:
             return
-        self._current_mode = mode
-        if mode == protocol.SoftwareMode.MODE_NE:
-            self.set_frame_rate(FRAME_DURATION_NE_US)
-            self._rotation_limit = FRAME_LIMIT_NE
-        else:
-            self.set_frame_rate(FRAME_DURATION_IDLE_US)
-            self._rotation_limit = FRAME_LIMIT_IDLE
+        old_rate = self._rate
+        self._rate = rate
+        self._sods_active = sods_active
+
+        if rate != old_rate:
+            if rate == protocol.CameraRate.HIGH:
+                self.set_frame_rate(FRAME_DURATION_NE_US)
+                self._rotation_limit = FRAME_LIMIT_NE
+            else:
+                # SLOW, and OFF too: an idle sensor has no reason to keep
+                # streaming at the experiment rate.
+                self.set_frame_rate(FRAME_DURATION_IDLE_US)
+                self._rotation_limit = FRAME_LIMIT_IDLE
+
+        self._capturing = sods_active and rate != protocol.CameraRate.OFF
+
+
+    def is_capturing(self) -> bool:
+        """True while frames are being recorded -- what the microscope
+        LEDs follow. Health frames taken while gated off do not count."""
+        return self._running and self._capturing
 
 
     def run_capture_loop(self, writer, stop_event: threading.Event) -> None:
@@ -198,11 +235,23 @@ class CameraControl:
         interval (250 ms at 4 fps), which would stall the UART link if it
         ran in the main loop.
 
-        No sleep or pacing here — capture() blocks until the sensor
-        produces a frame, so the loop runs at exactly the configured
-        frame rate.
+        While recording: no sleep or pacing here -- capture() blocks until
+        the sensor produces a frame, so the loop runs at exactly the
+        configured frame rate, and every frame goes to the writer.
+
+        While gated off (set_rate): one health frame every
+        HEALTH_FRAME_INTERVAL_S, discarded, and nothing submitted.
         """
+        next_health = 0.0
         while not stop_event.is_set():
+            recording = self._capturing
+            if not recording:
+                now = time.monotonic()
+                if now < next_health:
+                    time.sleep(min(0.05, next_health - now))
+                    continue
+                next_health = now + HEALTH_FRAME_INTERVAL_S
+
             try:
                 frame = self.capture()
             except Exception:
@@ -213,4 +262,6 @@ class CameraControl:
                 time.sleep(0.05)
                 continue
 
-            writer.submit(frame)
+            # Re-read the gate: it may have closed while capture() blocked.
+            if recording and self._capturing:
+                writer.submit(frame)

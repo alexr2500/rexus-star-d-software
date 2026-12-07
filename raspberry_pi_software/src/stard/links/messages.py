@@ -135,7 +135,6 @@ class Sensor:
     int_bme_temp_raw: int
     int_bme_pressure_raw: int
     int_bme_humidity_raw: int
-    abp_pressure_raw: int
     slf3s_flow_raw: int
     pt100_temp_raw: int
     imu_accel_x: int
@@ -146,9 +145,20 @@ class Sensor:
     imu_gyro_z: int
     status_error_flag: int
     slf3s_flags: int        # raw SLF3S signaling flags, protocol.SLF3S_FLAG_*
+    pot_raw: int            # syringe potentiometer, raw 12-bit ADC counts;
+                            # 0 when the ESP's ADC read failed
 
 
-SENSOR_DATA_FORMAT = "<hHHhHHHhhhhhhhhIH"
+# Field order is fixed by sensor_frame_pack() in the ESP's sensor_frame.c
+# and by the layout comment on LEN_SENSOR_DATA in protocol.h. Pinned end
+# to end by tests/unit/test_sensor_chain.py and the golden vector in
+# common/protocol/test_vectors/. The ABP's
+# 'H' (was 7th) went with the sensor in Dec 2026; pot_raw took its two
+# bytes at the end, so the frame is still 36 bytes.
+SENSOR_DATA_FORMAT = "<hHHhHHhhhhhhhhIHH"
+
+assert struct.calcsize(SENSOR_DATA_FORMAT) == 36 == protocol.LEN_SENSOR_DATA, \
+    "SENSOR_DATA_FORMAT no longer matches LEN_SENSOR_DATA"
 
 
 def encode_sensor(se: Sensor) -> bytes:
@@ -159,7 +169,6 @@ def encode_sensor(se: Sensor) -> bytes:
         se.int_bme_temp_raw,
         se.int_bme_pressure_raw,
         se.int_bme_humidity_raw,
-        se.abp_pressure_raw,
         se.slf3s_flow_raw,
         se.pt100_temp_raw,
         se.imu_accel_x,
@@ -169,17 +178,18 @@ def encode_sensor(se: Sensor) -> bytes:
         se.imu_gyro_y,
         se.imu_gyro_z,
         se.status_error_flag,
-        se.slf3s_flags)
+        se.slf3s_flags,
+        se.pot_raw)
 
 def decode_sensor(payload:bytes) -> Sensor:
     if len(payload) != protocol.LEN_SENSOR_DATA:
         raise ValueError(f"SENSOR_DATA payload must be {protocol.LEN_SENSOR_DATA}, got {len(payload)}")
     (ext_bme_temp_raw, ext_bme_pressure_raw, ext_bme_humidity_raw,
     int_bme_temp_raw, int_bme_pressure_raw, int_bme_humidity_raw,
-    abp_pressure_raw, slf3s_flow_raw, pt100_temp_raw,
+    slf3s_flow_raw, pt100_temp_raw,
     imu_accel_x, imu_accel_y, imu_accel_z,
     imu_gyro_x, imu_gyro_y, imu_gyro_z,
-    status_error_flag, slf3s_flags) = struct.unpack(SENSOR_DATA_FORMAT, payload)
+    status_error_flag, slf3s_flags, pot_raw) = struct.unpack(SENSOR_DATA_FORMAT, payload)
     return Sensor(
             ext_bme_temp_raw=ext_bme_temp_raw,
             ext_bme_pressure_raw=ext_bme_pressure_raw,
@@ -187,7 +197,6 @@ def decode_sensor(payload:bytes) -> Sensor:
             int_bme_temp_raw=int_bme_temp_raw,
             int_bme_pressure_raw=int_bme_pressure_raw,
             int_bme_humidity_raw=int_bme_humidity_raw,
-            abp_pressure_raw=abp_pressure_raw,
             slf3s_flow_raw=slf3s_flow_raw,
             pt100_temp_raw=pt100_temp_raw,
             imu_accel_x=imu_accel_x,
@@ -198,4 +207,5 @@ def decode_sensor(payload:bytes) -> Sensor:
             imu_gyro_z=imu_gyro_z,
             status_error_flag=status_error_flag,
             slf3s_flags=slf3s_flags,
+            pot_raw=pot_raw,
         )

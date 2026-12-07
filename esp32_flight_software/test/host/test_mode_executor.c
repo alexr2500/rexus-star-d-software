@@ -272,17 +272,27 @@ static void test_leaving_ne_mid_train_aborts(void)
 
 static void test_sensor_frame_has_flags(void)
 {
-    printf("  SENSOR_DATA is 36 bytes with slf3s_flags at offset 34\n");
+    printf("  SENSOR_DATA is 36 bytes: flow at 12, error word at 28, "
+           "slf3s_flags at 32, pot_raw at 34\n");
     reboot();
+    snap.slf3s_flow  = -2;              /* 0xFFFE */
     snap.slf3s_flags = 0x0021u;         /* air-in-line + smoothing */
+    snap.pot_raw     = 0x0ABCu;
+    err_word         = 0x11223344u;
     cycle(MODE_NG, false, false);       /* first cycle is the POLL */
     cycle(MODE_NG, false, false);
     CHECK(last_id == MSG_SENSOR_DATA);
     CHECK(last_len == 36);
-    CHECK(last_payload[34] == 0x21 && last_payload[35] == 0x00);
+    /* The ABP's slot at 12 is gone: flow moved up into it. */
+    CHECK(last_payload[12] == 0xFE && last_payload[13] == 0xFF);
+    CHECK(last_payload[28] == 0x44 && last_payload[29] == 0x33
+          && last_payload[30] == 0x22 && last_payload[31] == 0x11);
+    CHECK(last_payload[32] == 0x21 && last_payload[33] == 0x00);
+    CHECK(last_payload[34] == 0xBC && last_payload[35] == 0x0A);
 
-    snap.valid &= ~SENSOR_VALID_SLF3S;  /* sensor read failed */
+    snap.valid &= ~(SENSOR_VALID_SLF3S | SENSOR_VALID_POT);  /* reads failed */
     cycle(MODE_NG, false, false);
+    CHECK(last_payload[32] == 0 && last_payload[33] == 0);
     CHECK(last_payload[34] == 0 && last_payload[35] == 0);
 }
 

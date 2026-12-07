@@ -79,9 +79,16 @@ typedef struct __attribute__((packed)) {
     int16_t  int_bme_temp;   /* BME280, internal */
     int16_t  ext_bme_temp;   /* BME280, external */
 
-    /* --- payload: fluidic */
+    /* --- payload: fluidic --- */
     int16_t  slf3s_flow;
-    int16_t  abp_pressure;
+    uint16_t slf3s_flags;    /* SLF3S signalling bits. Was abp_pressure,
+                              * repurposed Dec 2026 when the ABP was removed.
+                              * Same size, same offset (19): the packet is
+                              * still 32 bytes and the ground unpack string
+                              * only changes the field's name and sign.
+                              * bit 0 = air in line, bit 1 = high flow.
+                              * See i2c_interface.h for the masks. 0 when
+                              * the sensor read failed (ERR_BIT_SLF3S). */
 
     /* --- payload: system health --- */
     uint16_t pot_raw;                    /* potentiometer, raw 12-bit ADC counts. Was

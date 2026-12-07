@@ -34,6 +34,12 @@
 #define LAUNCH_ACCEL_MG    (((int32_t)LAUNCH_ACCEL_MSS * 101971) / 1000)
 #define LAUNCH_ACCEL_RAW   ((int32_t)((LAUNCH_ACCEL_MG * 1000) / 488))
 
+/* The 488 above is IMU_ACCEL_SCALE_MG in micro-g. imu_driver.c ties that
+   constant to the CTRL1_XL full-scale bits; this ties the threshold to it. */
+_Static_assert((int)(IMU_ACCEL_SCALE_MG * 1000.0f + 0.5f) == 488,
+               "LAUNCH_ACCEL_RAW assumes 0.488 mg/LSB: recompute it from "
+               "IMU_ACCEL_SCALE_MG");
+
 _Static_assert(LAUNCH_ACCEL_RAW < 32767,
                "launch threshold is outside the int16 the IMU reports");
 _Static_assert(LAUNCH_ACCEL_RAW > 4098,

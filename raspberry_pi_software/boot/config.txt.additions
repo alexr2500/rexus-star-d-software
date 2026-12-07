@@ -1,0 +1,19 @@
+# --- STAR-D required boot configuration -------------------------------
+# Append these under the final [all] section of /boot/firmware/config.txt.
+
+# ESP32 link. The CM5 MINIMA carrier brings SPI1 (GPIO18 CE0, GPIO19 MISO,
+# GPIO20 MOSI, GPIO21 SCLK) out to its SPI connector. SPI0 is NOT wired to
+# anything on this carrier.
+dtoverlay=spi1-1cs
+
+# REQUIRED, not optional. GPIO18-21 are also the I2S pins (PCM_CLK, PCM_FS,
+# PCM_DIN, PCM_DOUT). With audio enabled, the I2S block claims all four and
+# SPI1 silently fails: transactions appear to complete but no bits move.
+# The '#' below means this line must be COMMENTED OUT in config.txt.
+#dtparam=audio=on
+
+# Microscope LEDs, two independent PWM channels on the RP1 PIO.
+# CONFIRM which of these is DC (fluorescence) and which is BL (brightfield)
+# before relying on the mapping in led_control.py -- see section 8.
+dtoverlay=pwm-pio,gpio=24
+dtoverlay=pwm-pio,gpio=25

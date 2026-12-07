@@ -1,12 +1,31 @@
-"""Storage management for the Pi's M.2 SSD.
+"""Storage management for the Pi's NVMe SSD.
 
-Owns free-space reporting, the startup self-test, and the WIPE command.
+Owns free-space reporting, the startup self-test, the WIPE command and --
+since Dec 2026 -- the one flag every writer is gated on: storage_ok().
 The CSV and video writers only create files; deletion happens here,
 across all streams.
+
+/mnt/data MUST be the NVMe SSD mounted there (docs/ssd_setup.md). If it
+is not a mount point it is a plain directory on the eMMC root filesystem,
+and writing there is the failure this module exists to prevent: raw video
+at 12.3 MB/s fills the root filesystem in about an hour and takes the OS
+down with it. So when /mnt/data is not mounted the Pi writes NOTHING --
+no video, no CSV -- and keeps running, so the SPI link keeps working and
+the ground learns what happened:
+
+  - free_gb() reports 0, so the ESP raises ERR_BIT_LOW_SSD (bit 8) and,
+    before LO, ERR_BIT_LOW_SSD_FOR_FLIGHT (bit 9). No new bit and no wire
+    change: ssd_free_gb = 0 on a 465 GB disk is itself the tell, and the
+    reason goes to stderr (the systemd journal).
+  - the mount is re-checked on every refresh(), at 1 Hz, not only at
+    startup: if the SSD drops while running, the directory underneath
+    becomes writable again and writes would silently resume on the eMMC.
 """
 
 import os
 import shutil
+import sys
+from typing import Callable
 
 BYTES_PER_GB = 1024 ** 3
 
@@ -20,21 +39,39 @@ LOW_SSD_FOR_FLIGHT_GB = 100
 
 class StorageManager:
 
-    def __init__(self, root: str) -> None:
+    def __init__(self, root: str,
+                 mount_check: Callable[[str], bool] = os.path.ismount) -> None:
+        """mount_check is os.path.ismount in flight. Tests pass a stand-in:
+        a temporary directory is never a mount point."""
         self._root = root
+        self._mount_check = mount_check
         self._free_bytes = 0
         self._read_failed = False
-        self.refresh()
+        self._mounted = False
+        self._mount_reported: bool | None = None   # last state told to stderr
         self._path_ok = False
         self._writable = False
         self._space_ok = False
         self._wipe_errors = 0
+        self.refresh()
 
 
     def refresh(self) -> None:
-        """Read free space. Called from the main loop at ~1 Hz, never
-        from the poll reply path: this is a filesystem syscall and can
-        block on a loaded SSD."""
+        """Re-check the mount and read free space. Called from the main
+        loop at ~1 Hz, never from the poll reply path: these are
+        filesystem syscalls and can block on a loaded SSD. The mount check
+        is one stat() pair; cheap enough to do every time."""
+        try:
+            self._mounted = bool(self._mount_check(self._root))
+        except OSError:
+            self._mounted = False
+        self._report_mount_change()
+
+        if not self._mounted:
+            # Whatever disk_usage() would say is the eMMC's free space,
+            # which is exactly the wrong number to report.
+            self._free_bytes = 0
+            return
         try:
             self._free_bytes = shutil.disk_usage(self._root).free
             self._read_failed = False
@@ -42,26 +79,52 @@ class StorageManager:
             self._read_failed = True
 
 
+    def _report_mount_change(self) -> None:
+        """One line to the journal per change, not one per second."""
+        if self._mounted == self._mount_reported:
+            return
+        if self._mounted:
+            if self._mount_reported is not None:
+                print(f"STORAGE: {self._root} is mounted again -- writing "
+                      "resumes", file=sys.stderr, flush=True)
+        else:
+            print(f"STORAGE: {self._root} is NOT a mount point -- the data "
+                  "SSD is missing or unmounted. Refusing to write video and "
+                  "CSV (they would land on the eMMC root filesystem). "
+                  "Reporting 0 GB free; see docs/ssd_setup.md",
+                  file=sys.stderr, flush=True)
+        self._mount_reported = self._mounted
+
+
+    def storage_ok(self) -> bool:
+        """True only when /mnt/data is the mounted SSD. Every video and CSV
+        writer is gated on this, as of the last refresh()."""
+        return self._mounted
+
+
     def free_gb(self) -> int:
         """Cached free space in whole GB, rounded down, clamped to 254.
+        0 whenever /mnt/data is not mounted (see the module docstring).
 
         This feeds a <B field in STATUS (messages.encode_status), so it
         must fit in a byte. 255 (0xFF) is reserved as the ESP32's sentinel
         for an unreachable Pi; only the ESP32 may set it, so the Pi caps
-        at 254. Unreachable with the 128 GB flight SSD - only triggers on
-        a larger bench disk.
+        at 254 -- which the 465 GB flight SSD does reach.
         """
         return min(254, self._free_bytes // BYTES_PER_GB)
 
 
     def self_test(self) -> bool:
-        """Startup verification: path present, writable, and enough space
-        for the full experiment phase.
+        """Startup verification: mounted, writable, and enough space for
+        the full experiment phase.
 
         Records individual failure flags rather than a single result, so
         the ground can distinguish an unmounted SSD from a full one.
+        Never writes anything unless /mnt/data is the mounted SSD: the
+        write test itself must not land on the eMMC.
         """
-        self._path_ok = os.path.isdir(self._root)
+        self.refresh()
+        self._path_ok = os.path.isdir(self._root) and self._mounted
         if not self._path_ok:
             self._writable = False
             self._space_ok = False
@@ -102,7 +165,15 @@ class StorageManager:
 
         A file still open by a writer must not be unlinked - on Linux
         that frees no space and loses the data the writer is producing.
+
+        Refused (returns 0) when /mnt/data is not mounted: there is
+        nothing of ours there to delete, and walking the eMMC deleting
+        files would be a far worse fault than the one being reported.
         """
+        self.refresh()
+        if not self._mounted:
+            return 0
+
         freed = 0
         for dirpath, _dirnames, filenames in os.walk(self._root):
             if not filenames:

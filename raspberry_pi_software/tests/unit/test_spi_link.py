@@ -83,11 +83,12 @@ def a_sensor(**overrides) -> messages.Sensor:
         ext_bme_temp_raw=-4000, ext_bme_pressure_raw=50650,
         ext_bme_humidity_raw=4500, int_bme_temp_raw=2345,
         int_bme_pressure_raw=50662, int_bme_humidity_raw=5000,
-        abp_pressure_raw=12000, slf3s_flow_raw=-500, pt100_temp_raw=8500,
+        slf3s_flow_raw=-500, pt100_temp_raw=8500,
         imu_accel_x=-32768, imu_accel_y=0, imu_accel_z=32767,
         imu_gyro_x=-1000, imu_gyro_y=0, imu_gyro_z=1000,
         status_error_flag=0xDEADBEEF,
         slf3s_flags=protocol.SLF3S_FLAG_AIR_IN_LINE,
+        pot_raw=2048,
     )
     fields.update(overrides)
     return messages.Sensor(**fields)

@@ -164,11 +164,11 @@ def test_sensor_roundtrip_extremes():
     s = Sensor(
         ext_bme_temp_raw=-4000, ext_bme_pressure_raw=50650, ext_bme_humidity_raw=4500,
         int_bme_temp_raw=2345, int_bme_pressure_raw=50650, int_bme_humidity_raw=5000,
-        abp_pressure_raw=12000, slf3s_flow_raw=-500, pt100_temp_raw=8500,
+        slf3s_flow_raw=-500, pt100_temp_raw=8500,
         imu_accel_x=-32768, imu_accel_y=0, imu_accel_z=32767,
         imu_gyro_x=-1000, imu_gyro_y=0, imu_gyro_z=1000,
         status_error_flag=0xDEADBEEF,
-        slf3s_flags=0xFFFF,
+        slf3s_flags=0xFFFF, pot_raw=4095,
     )
     assert decode_sensor(encode_sensor(s)) == s
 
@@ -223,10 +223,22 @@ def test_poll_flags_are_independent():
         assert back == p, name
 
 
-def test_sensor_flags_are_the_last_two_bytes():
-    """Must match mode_executor.c: slf3s_flags little-endian at [34..35]."""
-    s = Sensor(*([0] * 16), slf3s_flags=0x0021)
+def test_sensor_layout_matches_the_esp():
+    """Must match send_sensor_frame() in mode_executor.c byte for byte:
+    flow at 12 (where the ABP used to be), error word at 28, slf3s_flags
+    at 32, pot_raw last at 34. The ESP host test pins the same offsets."""
+    s = Sensor(*([0] * 15), slf3s_flags=0x0021, pot_raw=0x0ABC)
+    s.slf3s_flow_raw = -2
+    s.status_error_flag = 0x11223344
     payload = encode_sensor(s)
-    assert len(payload) == 36
-    assert payload[34:36] == bytes([0x21, 0x00])
-    assert payload[:34] == bytes(34)
+    assert len(payload) == 36 == protocol.LEN_SENSOR_DATA
+    assert payload[12:14] == bytes([0xFE, 0xFF])
+    assert payload[28:32] == bytes([0x44, 0x33, 0x22, 0x11])
+    assert payload[32:34] == bytes([0x21, 0x00])
+    assert payload[34:36] == bytes([0xBC, 0x0A])
+
+
+def test_sensor_has_no_abp_and_carries_the_pot():
+    fields = Sensor.__dataclass_fields__
+    assert not any("abp" in name for name in fields)
+    assert list(fields)[-1] == "pot_raw"

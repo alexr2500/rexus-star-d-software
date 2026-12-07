@@ -97,7 +97,7 @@ void telemetry_task(void)
     packet.int_bme_temp = s.int_bme_temp;
     packet.ext_bme_temp = s.ext_bme_temp;
     packet.slf3s_flow   = s.slf3s_flow;
-    packet.abp_pressure = s.abp_pressure;
+    packet.slf3s_flags  = (s.valid & SENSOR_VALID_SLF3S) ? s.slf3s_flags : 0u;
     packet.pot_raw      = (s.valid & SENSOR_VALID_POT) ? s.pot_raw : 0u;
 
     packet.injection_state          = cached_injection_state;

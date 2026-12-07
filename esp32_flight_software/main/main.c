@@ -8,6 +8,7 @@
 #include "mode_manager.h"
 #include "state_machine.h"
 #include "sensors.h"
+#include "calibration.h"
 #include "health_monitor.h"
 #include "temperature_control.h"
 #include "telemetry.h"
@@ -53,11 +54,25 @@ static bool power_on_self_test(void)
     }
 
     /* Sensors are reported, not fatal: flying with one dead sensor is
-       better than not flying. sensors_init() has already latched the
-       relevant error bits. */
+       better than not flying. The first sensors_read() latches the error
+       bit of any sensor that does not answer. */
     if (!sensors_init()) {
         ESP_LOGW(TAG, "one or more sensors did not initialise");
     }
+
+    /* One real measurement before judging them: the BME280s need ~47 ms
+       for their first sample (bme_driver.c), so wait twice that. Then one
+       line per sensor -- a BMP280 fitted in place of a BME280 is named as
+       such and refused, and an implausible BME reading is a warning. */
+    vTaskDelay(pdMS_TO_TICKS(100));
+    sensors_read();
+    if (!sensors_post_report()) {
+        ESP_LOGW(TAG, "POST: one or more sensors FAILED -- see above");
+    }
+
+    /* Per-board calibration: which constants are measured and which are
+       still nominal. An uncalibrated board says so at every boot. */
+    calibration_report();
 
     /* The stored focus position is set during integration, possibly days
        before flight. Missing or corrupt, the in-flight return has nowhere

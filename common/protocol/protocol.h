@@ -52,8 +52,25 @@ typedef enum {
 #define LEN_POLL         8
 #define LEN_COMMAND      2
 #define LEN_STATUS       4
-#define LEN_SENSOR_DATA  36      /* 34 + slf3s_flags; messages.py's
-                                   SENSOR_DATA_FORMAT must match */
+#define LEN_SENSOR_DATA  36      /* messages.py's SENSOR_DATA_FORMAT must
+                                   match. Layout, little-endian:
+                                     0  ext_bme_temp      int16
+                                     2  ext_bme_press     uint16
+                                     4  ext_bme_hum       uint16
+                                     6  int_bme_temp      int16
+                                     8  int_bme_press     uint16
+                                    10  int_bme_hum       uint16
+                                    12  slf3s_flow        int16
+                                    14  pt100_temp        int16
+                                    16  ax, ay, az        int16 x3
+                                    22  gx, gy, gz        int16 x3
+                                    28  status_error_flag uint32
+                                    32  slf3s_flags       uint16
+                                    34  pot_raw           uint16
+                                   The ABP's two bytes (were at 12) went
+                                   with the sensor in Dec 2026; pot_raw
+                                   took them at the end, so the length
+                                   did not change. */
 #define LEN_IDLE         0
 
 /* ===================================================================== *
@@ -114,7 +131,10 @@ typedef enum {
 #define ERR_BIT_INT_BME                     1
 #define ERR_BIT_EXT_BME                     2
 #define ERR_BIT_SLF3S                       3
-#define ERR_BIT_ABP                         4
+#define ERR_BIT_ABP                         4   /* bit 4: reserved, was ABP (removed Dec 2026).
+                                                   Nothing raises it. Kept, not renumbered:
+                                                   bits 5-20 are fixed in the Pi and the
+                                                   ground decoder. */
 #define ERR_BIT_LSM6DSM                     5
 #define ERR_BIT_PI_DEGRADED                 6
 #define ERR_BIT_CAM_STATUS                  7
@@ -144,7 +164,23 @@ typedef enum {
 #define BME_PRESSURE_SCALE_PA  2.0f
 #define BME_HUMIDITY_SCALE_RH  0.01f
 #define PT100_TEMP_SCALE_C     0.01f
-#define SLF3S_FLOW_SCALE       0.002f   /* 1/500, water calibration */
+
+/* SLF3S liquid flow: raw counts / SLF3S_SCALE_FACTOR = ml/min (water
+ * calibration). The ONE definition of the flow scale -- the driver
+ * (i2c_interface.h), SLF3S_FLOW_SCALE below and, on the Pi, protocol.py
+ * and the CSV column label are all derived from it.
+ *
+ * WARNING: 500 is the SLF3S-1300F's scale factor. The part fitted is the
+ * SLF3S-0600F. Until this is corrected against section 4.5.1 of the
+ * 0600F datasheet, EVERY flow reading is wrong -- on the downlink, in the
+ * Pi's CSV and in any threshold derived from it. Do not guess the value:
+ * read it from the datasheet, convert it to counts per ml/min if the
+ * datasheet quotes it per ul/min, then set SLF3S_SCALE_FACTOR_VERIFIED
+ * to 1 here and in protocol.py. Both sides print a warning at start-up
+ * while it is 0. */
+#define SLF3S_SCALE_FACTOR          500   /* counts per ml/min. 1300F VALUE */
+#define SLF3S_SCALE_FACTOR_VERIFIED 0
+#define SLF3S_FLOW_SCALE       (1.0f / (float)SLF3S_SCALE_FACTOR)   /* ml/min per count */
 
 /* ===================================================================== *
  * 7. ESP32 <-> Pi SPI link
@@ -172,7 +208,7 @@ typedef enum {
  * 8. TCU / RXSM serial link
  * ===================================================================== */
 
-#define TCU_BAUD_RATE  30720
+#define TCU_BAUD_RATE  38400
 
 /* ===================================================================== *
  * 9. Link health

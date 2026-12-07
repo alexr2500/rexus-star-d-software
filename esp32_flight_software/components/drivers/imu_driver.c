@@ -1,6 +1,7 @@
 #include "imu_driver.h"
 #include "board_pins.h"
 #include "spi_interface.h"
+#include "protocol.h"       /* IMU_ACCEL_SCALE_MG, IMU_GYRO_SCALE_MDPS */
 #include <stddef.h>
 #include <string.h>
 
@@ -22,6 +23,38 @@
 
 /* CTRL2_G = 0x6C: ODR_G=0110 (416 Hz), FS_G=11 (+-2000 dps), FS_125=0. */
 #define LSM_CTRL2_G_VAL     0x6C
+
+/* The register values above and the scale factors the whole system converts
+ * with (protocol.h, mirrored in protocol.py) must describe the same full
+ * scale. They live in different files, so they are tied together here:
+ * change one without the other and the build stops.
+ *
+ *   FS_XL = CTRL1_XL[3:2] = 01  ->  +-16 g     ->  0.488 mg/LSB
+ *   FS_G  = CTRL2_G[3:2]  = 11  ->  +-2000 dps ->  70 mdps/LSB   (FS_125 = 0)
+ *
+ * DO NOT "fix" FS_XL = 01 to mean +-4 g. The LSM6DSM's FS_XL encoding is not
+ * in increasing order, and 01 really is +-16 g. "Correcting" it would make
+ * every acceleration wrong by a factor of 4, and LAUNCH_ACCEL_RAW in
+ * state_machine.c with it. */
+#define LSM_FS_XL(ctrl1)    (((ctrl1) >> 2) & 0x3u)
+#define LSM_FS_G(ctrl2)     (((ctrl2) >> 2) & 0x3u)
+#define LSM_FS_125(ctrl2)   (((ctrl2) >> 1) & 0x1u)
+#define LSM_FS_XL_16G       0x1u
+#define LSM_FS_G_2000DPS    0x3u
+
+_Static_assert(LSM_FS_XL(LSM_CTRL1_XL_VAL) == LSM_FS_XL_16G,
+               "CTRL1_XL no longer selects +-16 g: IMU_ACCEL_SCALE_MG (0.488) "
+               "in protocol.h/.py and LAUNCH_ACCEL_RAW must change with it");
+_Static_assert((int)(IMU_ACCEL_SCALE_MG * 1000.0f + 0.5f) == 488,
+               "IMU_ACCEL_SCALE_MG is not 0.488 mg/LSB, but CTRL1_XL selects "
+               "+-16 g (FS_XL = 01)");
+_Static_assert(LSM_FS_G(LSM_CTRL2_G_VAL) == LSM_FS_G_2000DPS
+               && LSM_FS_125(LSM_CTRL2_G_VAL) == 0u,
+               "CTRL2_G no longer selects +-2000 dps: IMU_GYRO_SCALE_MDPS (70) "
+               "in protocol.h/.py must change with it");
+_Static_assert((int)(IMU_GYRO_SCALE_MDPS + 0.5f) == 70,
+               "IMU_GYRO_SCALE_MDPS is not 70 mdps/LSB, but CTRL2_G selects "
+               "+-2000 dps (FS_G = 11)");
 
 /* CTRL3_C = 0x44: BDU=1 (bit 6), IF_INC=1 (bit 2).
    BDU is what makes polling safe: the output registers cannot update

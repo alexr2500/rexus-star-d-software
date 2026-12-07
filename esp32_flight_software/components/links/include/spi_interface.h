@@ -8,8 +8,9 @@
 
 /* The sensor SPI bus, on which the ESP32 is MASTER.
  *
- * Five devices share it: both BME280s, the LSM6DSM, the MAX31865 and the
- * off-board ABP. Each has its own chip select and its own clock rate and
+ * Four devices share it: both BME280s, the LSM6DSM and the MAX31865.
+ * (J3.5 / GPIO9, once the ABP's chip select, is unused -- board_pins.h.)
+ * Each has its own chip select and its own clock rate and
  * SPI mode, which is why every device gets a handle rather than the bus
  * exposing a raw transfer call.
  *

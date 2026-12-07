@@ -12,7 +12,8 @@
                        | (1u << ERR_BIT_INT_BME)             \
                        | (1u << ERR_BIT_EXT_BME)             \
                        | (1u << ERR_BIT_SLF3S)               \
-                       | (1u << ERR_BIT_ABP)                 \
+                       /* bit 4: reserved, was ABP (removed  \
+                          Dec 2026). Nothing raises it.  */  \
                        | (1u << ERR_BIT_LSM6DSM)             \
                        | (1u << ERR_BIT_HEATER_FAULT)        \
                        | (1u << ERR_BIT_FLUIDIC_FAULT)       \

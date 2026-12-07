@@ -94,3 +94,49 @@ def test_sensor_csv_expands_the_slf3s_flags(tmp_path):
     assert rows[0]["slf3s_high_flow"] == "0"
     assert rows[1]["slf3s_air_in_line"] == "0"
     assert rows[1]["slf3s_high_flow"] == "1"
+
+
+def test_sensor_csv_has_pot_and_no_abp(tmp_path):
+    """Section 2: pot_raw is the last column; section 1: no ABP column."""
+    logger = SensorCsvLogger(str(tmp_path), FakeClock(),
+                             lambda: protocol.TimeRef.TIME_MISSION)
+    s = a_sensor()
+    s.pot_raw = 3210
+    logger.write_row(s)
+    logger.close()
+
+    (path,) = tmp_path.iterdir()
+    with open(path, newline="") as f:
+        header, row = list(csv.reader(f))
+    assert header[-1] == "pot_raw" and row[-1] == "3210"
+    assert not any("abp" in h for h in header)
+
+
+def test_flow_column_names_its_scale_factor(tmp_path):
+    """The flow column says which scale its raw counts were recorded
+    under, from the single protocol.SLF3S_SCALE_FACTOR."""
+    name = f"slf3s_flow_raw_div{protocol.SLF3S_SCALE_FACTOR}_ml_min"
+    assert name in SensorCsvLogger(str(tmp_path), FakeClock(), lambda: 0)._header()
+    assert name in TelemetryCsvLogger(str(tmp_path), FakeClock(), lambda: 0)._header()
+
+
+def test_error_bit_columns_keep_their_numbers():
+    """Bit 4 is reserved, not deleted: every column after it keeps its bit,
+    and the list matches protocol.py's ERR_BIT_* one for one."""
+    bits = dict(SystemStateCsvLogger.ERROR_BITS)
+    assert [b for _, b in SystemStateCsvLogger.ERROR_BITS] == list(range(21))
+    assert bits["err_reserved_4"] == protocol.ERR_BIT_ABP == 4
+    assert bits["err_lsm6dsm"] == protocol.ERR_BIT_LSM6DSM
+    assert bits["err_config_load"] == protocol.ERR_BIT_CONFIG_LOAD
+    assert bits["err_video_shutdown_incomplete"] == protocol.ERR_BIT_VIDEO_SHUTDOWN_INCOMPLETE
+
+
+def test_no_directory_until_a_row_is_written(tmp_path):
+    """Constructing a logger must not create its directory: on an
+    unmounted /mnt/data that directory would be on the eMMC."""
+    target = tmp_path / "csv"
+    logger = SensorCsvLogger(str(target), FakeClock(), lambda: protocol.TimeRef.TIME_MISSION)
+    assert not target.exists()
+    logger.write_row(a_sensor())
+    logger.close()
+    assert target.is_dir()

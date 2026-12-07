@@ -1,0 +1,37 @@
+[Unit]
+Description=STAR-D Raspberry Pi flight software
+After=multi-user.target
+# Start after the data SSD's mount has been tried, so the service does not
+# race it at boot. Wants=, not RequiresMountsFor=: with Requires the
+# service would refuse to start at all when the SSD is absent (fstab has
+# nofail, so the boot itself goes on), and then nothing services the SPI
+# link and the ground learns nothing. Started without the SSD, the
+# software sees /mnt/data is not a mount point, writes nothing, reports
+# 0 GB free, and starts writing on its own if the mount appears later
+# (storage_manager.py checks every second).
+Wants=mnt-data.mount
+After=mnt-data.mount
+# Never give up restarting. The default burst limit would stop the service
+# permanently after a handful of fast crashes, which in flight means the
+# experiment is simply over.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=star-d-pi
+Group=star-d-pi
+# spi: /dev/spidev1.0.  video: the camera.  gpio: the PWM sysfs (LEDs).
+SupplementaryGroups=spi video gpio
+WorkingDirectory=/home/star-d-pi/rexus-star-d-software/raspberry_pi_software
+# The package lives in src/ and is not pip-installed: point Python at it.
+Environment=PYTHONPATH=/home/star-d-pi/rexus-star-d-software/raspberry_pi_software/src
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m stard
+Restart=always
+RestartSec=2
+# systemctl stop sends SIGTERM; __main__.py turns it into an orderly
+# shutdown (LEDs off, files fsynced). Give that time before SIGKILL.
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

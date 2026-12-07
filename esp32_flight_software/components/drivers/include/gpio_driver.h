@@ -6,37 +6,19 @@
 #include "esp_err.h"
 
 /* Drives everything on the board that is a plain output: the four MOSFET
-   channels (heaters and microscope LEDs) and the two stepper motors.
+   heater channels and the two stepper motors. (The microscope LEDs are on
+   the Raspberry Pi -- see board_pins.h.)
    Holds no policy — temperature_control.c decides when heat is wanted,
    this decides which pins move. */
 
 void gpio_driver_init(void);
 
-/* ---- heaters: every MOSFET channel that is not an LED, one zone ------ *
- * Four channels on this board. Two of them are LEDs once
- * LED_*_CHANNEL is set in board_pins.h; until then all four are heaters. */
+/* ---- heaters: all four MOSFET channels, one zone --------------------- */
 void gpio_driver_heaters_set(bool on);
 bool gpio_driver_heaters_get(void);
 
-/* Number of channels currently driven as heaters (4, or 2 once both LED
-   channels are identified). */
+/* Number of channels driven as heaters: always 4 on this board. */
 uint8_t gpio_driver_heater_count(void);
-
-/* ---- microscope LEDs, LEDC PWM at 5 kHz, 10-bit ---------------------- */
-typedef enum {
-    LED_BRIGHTFIELD  = 0,
-    LED_FLUORESCENCE = 1,
-} led_id_t;
-
-/* False while board_pins.h still has that LED's channel at 0. */
-bool gpio_driver_led_assigned(led_id_t led);
-
-/* Duty in percent, 0-100; larger values are clamped to 100.
-   ESP_ERR_NOT_SUPPORTED if the LED's channel is not identified yet. */
-esp_err_t gpio_driver_led_set(led_id_t led, uint8_t duty_pct);
-
-/* Last duty set, in percent. 0 for an unassigned LED. */
-uint8_t gpio_driver_led_get(led_id_t led);
 
 /* ---- syringe pump, TMC2209 ------------------------------------------- */
 void gpio_driver_pump_enable(bool enable);

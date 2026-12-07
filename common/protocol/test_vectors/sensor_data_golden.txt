@@ -1,0 +1,39 @@
+# SENSOR_DATA golden vector: one known value per channel, end to end
+# (CALIBRATION_AND_BENCH_PLAN.md 2.2 / 6.6).
+#
+# ESP side: esp32_flight_software/test/host/test_sensors.c runs the REAL
+#   bme_driver.c, pt100_driver.c, imu_driver.c, sensors.c and sensor_frame.c
+#   on fake devices set up from known physical values, and requires the
+#   packed payload to equal the line below, byte for byte.
+# Pi side: raspberry_pi_software/tests/unit/test_sensor_chain.py decodes the
+#   same bytes with messages.py and the scales in protocol.py, and requires
+#   the "expect" values below.
+# So a change to a scale, an offset or the layout on either side fails one
+# of the two tests. Change this file only together with both sides.
+#
+# The expected values are the PHYSICAL TRUTH of the fake devices, computed
+# independently of the code (BME280: datasheet section 8.1 double-precision
+# formulas; PT100: Callendar-Van Dusen forward equation at 25.00 C; IMU:
+# 1 g on Z, 10 dps on X). Tolerances cover the integer arithmetic and the
+# wire resolution (2 Pa, 0.01 C, 0.01 %RH, 0.488 mg, 70 mdps).
+#
+# Calibration offsets (main/calibration.h) are all 0 in this vector.
+
+payload = 0807e6c58813600949c4ac0dfa00c309d7ff190001088f00b9ff0000000100002000ff07
+
+# expect <field> <value> <tolerance>          (engineering units)
+expect ext_bme_temp_c        18.0001    0.011
+expect ext_bme_pressure_pa   101325.05  3.0
+expect ext_bme_humidity_rh   49.9983    0.1
+expect int_bme_temp_c        23.9999    0.011
+expect int_bme_pressure_pa   100499.96  3.0
+expect int_bme_humidity_rh   34.9973    0.1
+expect pt100_temp_c          25.00      0.05
+expect imu_accel_z_mg        1000.0     0.25
+expect imu_gyro_x_mdps       10000.0    35.0
+
+# raw <field> <value>                         (passed through unscaled)
+raw slf3s_flow_raw          250
+raw status_error_flag       256
+raw slf3s_flags             32
+raw pot_raw                 2047

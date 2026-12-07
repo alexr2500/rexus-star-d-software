@@ -11,6 +11,9 @@ idf_component_register(
          "watchdog.c"
          "focus.c"
          "ground_console.c"
+         "syringe.c"
+         "calibration.c"
+         "sensor_frame.c"
     INCLUDE_DIRS "."
     REQUIRES drivers links protocol esp_timer nvs_flash esp_driver_usb_serial_jtag
 )

@@ -24,7 +24,7 @@
 #define SENSOR_VALID_INT_BME  0x0002u
 #define SENSOR_VALID_EXT_BME  0x0004u
 #define SENSOR_VALID_SLF3S    0x0008u
-#define SENSOR_VALID_ABP      0x0010u
+/* 0x0010 was SENSOR_VALID_ABP; the ABP was removed Dec 2026. */
 #define SENSOR_VALID_IMU      0x0020u
 #define SENSOR_VALID_POT      0x0040u
 
@@ -32,19 +32,34 @@ typedef struct {
     uint32_t timestamp_ms;      /* when this set was taken */
 
     int16_t  pt100_temp;        /* 0.01 C  */
-    int16_t  int_bme_temp;      /* 0.01 C  */
+    int16_t  int_bme_temp;      /* 0.01 C, self-heating offset removed
+                                   (calibration.h BME_INT_SELF_HEAT_C) */
     int16_t  ext_bme_temp;      /* 0.01 C  */
-    int16_t  int_bme_press;     /* BME_PRESSURE_SCALE_PA */
-    int16_t  ext_bme_press;     /* BME_PRESSURE_SCALE_PA */
+
+    /* BME_PRESSURE_SCALE_PA, 2 Pa per count, UNSIGNED like the wire field.
+       Sea level is 50662 counts. These were int16 until Dec 2026, which
+       capped them at 32767 = 65534 Pa: every reading at ground level sat
+       saturated. 0 when invalid (no real reading is 0: the BME280 clamps at
+       30000 Pa). */
+    uint16_t int_bme_press;
+    uint16_t ext_bme_press;
+
     int16_t  int_bme_hum;       /* 0.01 %RH */
     int16_t  ext_bme_hum;       /* 0.01 %RH */
     int16_t  slf3s_flow;        /* SLF3S_FLOW_SCALE */
     int16_t  slf3s_temp;        /* 0.005 C, SLF3S internal */
-    int16_t  abp_pressure;      /* raw 14-bit ABP counts, 0..16383.
-                                   NOT pascals -- see abp_driver.h */
 
-    int16_t  ax, ay, az;        /* IMU_ACCEL_SCALE_MG  */
-    int16_t  gx, gy, gz;        /* IMU_GYRO_SCALE_MDPS */
+    /* IMU_ACCEL_SCALE_MG / IMU_GYRO_SCALE_MDPS, with the zero-g and
+       zero-rate offsets of calibration.h already subtracted. Raw = these
+       plus the offsets. */
+    int16_t  ax, ay, az;
+    int16_t  gx, gy, gz;
+
+    uint16_t pt100_adc;         /* MAX31865 15-bit ADC code behind pt100_temp
+                                   (pt100_driver_last_adc), for the bench:
+                                   R_RTD = adc / 2^15 * RREF. Set even when
+                                   the code converts to an implausible
+                                   temperature; 0 after a fault. */
 
     uint16_t pot_raw;           /* potentiometer on J13, raw 12-bit ADC
                                    counts (0..4095), mean of 16. The only
@@ -61,6 +76,17 @@ typedef struct {
    sensors_read(). Never aborts: one dead sensor must not stop the
    experiment. */
 bool sensors_init(void);
+
+/* Power-on self-test report, one line per sensor, through the log. Call
+   once from the POST, after sensors_init() and at least one BME280
+   measurement time (~47 ms) later, followed by one sensors_read().
+   Checks, per the calibration plan section 2.1:
+     - BME280 chip ID 0x60 (a BMP280 is named as such and refused) and sane
+       trimming parameters: a FAILED line for that device;
+     - BME280 plausibility, 0...40 C and 900...1100 hPa: a WARNING only.
+   Returns false if any sensor failed. Never fatal: one dead sensor must not
+   stop the experiment, and the error word already carries it. */
+bool sensors_post_report(void);
 
 /* Performs the actual bus traffic and publishes a new snapshot.
    Call from one task only, at the sensor rate. Slow: it talks to five

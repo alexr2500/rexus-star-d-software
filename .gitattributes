@@ -1,1 +1,7 @@
 * text=auto
+# Files that run on the Pi must keep LF even in a Windows checkout:
+# a CRLF shell script fails with "bad interpreter" or "command not found"
+# on the carriage returns, and a CRLF unit file confuses systemd.
+*.sh text eol=lf
+*.service text eol=lf
+*.additions text eol=lf

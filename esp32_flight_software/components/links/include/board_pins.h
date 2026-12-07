@@ -46,7 +46,11 @@
                                               * strap. It relies on its internal
                                               * pull-down at reset, with every
                                               * CS idle. */
-#define PIN_CS_ABP             GPIO_NUM_9    /* J3.5 */
+/* J3.5 / GPIO9 is UNUSED. It was PIN_CS_ABP, the chip select for the
+ * Honeywell ABP pressure sensor. The fitted part, ABPMANV015PG2A3, is an
+ * I2C device (the '2' in position 8; address 0x28) wired to J3's SPI
+ * lines, so it could never be read as built. Removed Dec 2026 rather than
+ * rewired: the experiment does not need it. GPIO9 is left unconfigured. */
 #define PIN_CS_BME_ONCHIP      GPIO_NUM_10   /* U4   */
 #define PIN_CS_BME_OFFCHIP     GPIO_NUM_11   /* J2.6 */
 #define PIN_CS_LSM6DSM         GPIO_NUM_12   /* U5   */
@@ -82,10 +86,16 @@
 #define PIN_FOCUS_COIL_C       GPIO_NUM_40   /* MTDO -> IC3.3 -> J12.3 */
 #define PIN_FOCUS_COIL_D       GPIO_NUM_39   /* MTCK -> IC3.4 -> J12.4 */
 
-/* ===== four independent MOSFET channels ================================ *
+/* ===== four independent MOSFET channels -- ALL FOUR ARE HEATERS ======== *
  * Qn = IRLML6344, 100R series gate resistor R_Gn, 100k pull-down R_PDn,
  * so every channel is OFF while the pin is high-impedance at reset.
  * Load is between +5V and the drain, on J_HEATERn.
+ *
+ * The microscope LEDs are NOT on this board. Confirmed on hardware
+ * (Dec 2026): they are driven by the Raspberry Pi, fluorescence on its DC
+ * line and brightfield on its BL line, through the two pwm-pio channels
+ * on GPIO24/25 (raspberry_pi_software/src/stard/camera/led_control.py).
+ * The old LED_*_CHANNEL assignments here never drove anything.
  */
 #define PIN_MOSFET_CH1         GPIO_NUM_18   /* Q1 -> J_HEATER1 */
 #define PIN_MOSFET_CH2         GPIO_NUM_33   /* Q2 -> J_HEATER2 */
@@ -93,29 +103,6 @@
                                               * strap; R_PD3 holds it low) */
 #define PIN_MOSFET_CH4         GPIO_NUM_38   /* Q4 -> J_HEATER4 */
 #define HEATER_ACTIVE_LEVEL    1             /* N-MOSFET: high = conducting */
-
-/* Two of the four channels drive the microscope LEDs, not heaters. The
- * schematic labels all four HEATER_n, so which two is NOT KNOWN yet.
- *
- * Set these to the channel number (1-4) once esp32_pwm_bench has shown
- * which channel lights which LED (IMPLEMENTATION_PLAN.md section 3.4).
- * 0 means "not identified": the channel is then driven as a heater, and
- * the ground console's b/l commands refuse to run.
- *
- * WARNING: until this is done, all four channels switch on together
- * whenever the thermal loop heats -- LEDs included. Do not leave a
- * fluorescent sample under that for long.
- */
-#define LED_BRIGHTFIELD_CHANNEL    0
-#define LED_FLUORESCENCE_CHANNEL   0
-
-_Static_assert(LED_BRIGHTFIELD_CHANNEL >= 0 && LED_BRIGHTFIELD_CHANNEL <= 4,
-               "LED_BRIGHTFIELD_CHANNEL must be 0 (unassigned) or 1-4");
-_Static_assert(LED_FLUORESCENCE_CHANNEL >= 0 && LED_FLUORESCENCE_CHANNEL <= 4,
-               "LED_FLUORESCENCE_CHANNEL must be 0 (unassigned) or 1-4");
-_Static_assert(LED_BRIGHTFIELD_CHANNEL == 0
-               || LED_BRIGHTFIELD_CHANNEL != LED_FLUORESCENCE_CHANNEL,
-               "the two LEDs cannot share one MOSFET channel");
 
 /* ===== potentiometer — J13, 1k series R14, 100n C26 to GND ============ */
 #define PIN_POT_ADC            GPIO_NUM_4

@@ -16,6 +16,12 @@
  * getters below are pure reads with no side effects: calling one does not
  * consume anything, and any number of callers may read the same signal in
  * the same cycle. state_machine.c depends on that.
+ *
+ * LO IS LATCHED (Dec 2026); SOE AND SODS ARE NOT. Once the debounced LO
+ * level has been asserted, rs422_LO_get() stays true until reboot, so a
+ * glitch on the LO wire cannot un-launch the experiment -- nor drop
+ * POLL_FLAG_LO to the Pi. SOE and SODS follow their pins up and down,
+ * because the ICD lets the operator toggle them at any time.
  */
 
 /* Configures the three pins as inputs with internal pull-ups and primes
@@ -27,15 +33,17 @@ void rs422_init(void);
    filtered state, so they are only as fresh as the last call to this. */
 void rs422_sample(void);
 
-/* Debounced levels. True means the signal is ASSERTED. */
+/* True means the signal is ASSERTED.
+   LO: true once the debounced LO level has been asserted at any point
+       since boot, and never false again. Survives a dropout on the LO
+       line; does not survive a reset (ERR_BIT_WATCHDOG_RESET says one
+       happened), though rs422_init() re-primes it from the pin.
+       (Replaces rs422_LO_ever_asserted(), which had no callers and is now
+       the same thing.)
+   SOE, SODS: the live debounced levels. */
 bool rs422_LO_get(void);
 bool rs422_SOE_get(void);
 bool rs422_SODS_get(void);
-
-/* True once LO has been asserted at any point since boot, and never
-   false again. Survives a dropout on the LO line; does not survive a
-   reset, which is what ERR_BIT_WATCHDOG_RESET is for. */
-bool rs422_LO_ever_asserted(void);
 
 /* Raw, undebounced pin states, for the self-test and for ground
    diagnosis of a harness. Not for flight logic. */

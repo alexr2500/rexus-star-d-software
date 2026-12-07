@@ -20,7 +20,9 @@ static flag_t flags[3];   /* [0] LO, [1] SOE, [2] SODS */
 #define SOE  1
 #define SODS 2
 
-static bool lo_ever = false;
+/* LO latches for the rest of the boot: set by the first cycle whose
+   debounced LO is asserted, cleared only by rs422_init(), i.e. a reboot. */
+static bool lo_latched = false;
 
 /* Reads one pin and converts the electrical level into "asserted".
    The flags arrive through VO615A optocouplers on the power board, whose
@@ -58,7 +60,10 @@ void rs422_init(void)
         flags[i].level  = pin_asserted(flags[i].pin);
         flags[i].streak = 0;
     }
-    lo_ever = flags[LO].level;
+    /* A reboot genuinely clears the latch -- then re-primes it from the
+       pin, so a board reset in flight (LO still held by the RXSM) comes
+       back latched at once, as before. */
+    lo_latched = flags[LO].level;
 }
 
 void rs422_sample(void)
@@ -74,14 +79,18 @@ void rs422_sample(void)
         }
     }
 
-    if (flags[LO].level) lo_ever = true;
+    if (flags[LO].level) lo_latched = true;
 }
 
-bool rs422_LO_get(void)   { return flags[LO].level;   }
+/* LO latches for the rest of the boot. The ICD has the SM hold LO active
+   from umbilical extraction through the whole flight, so a drop can only
+   be a glitch on the wire or a failing optocoupler -- and treating a
+   glitch as "not launched" would be unrecoverable. SOE and SODS are
+   deliberately NOT latched: the ICD allows the operator to toggle them at
+   any time, and the experiment must follow. */
+bool rs422_LO_get(void)   { return lo_latched;        }
 bool rs422_SOE_get(void)  { return flags[SOE].level;  }
 bool rs422_SODS_get(void) { return flags[SODS].level; }
-
-bool rs422_LO_ever_asserted(void) { return lo_ever; }
 
 uint8_t rs422_raw_levels(void)
 {

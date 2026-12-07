@@ -1,6 +1,7 @@
 #include "mode_executor.h"
 #include "protocol.h"
 #include "sensors.h"
+#include "sensor_frame.h"
 #include "error_manager.h"
 #include "gpio_driver.h"
 #include "focus.h"
@@ -68,6 +69,19 @@ static uint32_t test_start_ms;
  * biology needs AND stays inside the hardware. Switching to 2 mL at
  * this speed needs a wider-range flow sensor and a faster or
  * better-geared pump; the asserts will refuse to build until then.
+ *
+ * UNRESOLVED (Dec 2026) -- the table above and the flow assert below were
+ * written for the SLF3S-1300F (+-40 ml/min). The fitted sensor is the
+ * SLF3S-0600F, whose full scale is +-2 ml/min, so the ACTIVE 500 uL / 3 s
+ * profile (10 ml/min) would saturate it five times over. Deliberately
+ * NOT changed yet:
+ *   - the injection profile is being revised; the working figure is
+ *     ~100 uL over 6 s (~1 ml/min, half the 0600F's full scale), but the
+ *     dead volume between the primed meniscus and the chip inlet is still
+ *     unmeasured, so the total is not final;
+ *   - the 40 ml/min limit in the assert stays until that profile lands,
+ *     because tightening it alone would stop the firmware building.
+ * Change the profile and the limit together, against the 0600F datasheet.
  */
 #define NE_DISPENSE_UL          500u     /* P.17; see the conflict above */
 #define NE_DISPENSE_SECONDS     3u       /* biology: 2-3 s               */
@@ -82,8 +96,11 @@ static uint32_t test_start_ms;
 _Static_assert(NE_DISPENSE_UL <= 2500u,
                "dispense volume exceeds the 2.5 mL syringe capacity");
 
+/* The limit is still the 1300F's 40 ml/min, NOT the 0600F's 2 ml/min:
+   see UNRESOLVED above. */
 _Static_assert(NE_FLOW_ML_PER_MIN <= 40u,
-               "injection exceeds the SLF3S-1300F +-40 ml/min full scale: "
+               "injection exceeds the flow limit checked for the SLF3S-0600F "
+               "(limit not yet corrected, see UNRESOLVED above): "
                "flow would saturate during the one event it must measure");
 
 _Static_assert(NE_MOTOR_RPM <= 400u,
@@ -202,7 +219,7 @@ static void test_step(void)
        intermittent ones. */
     const uint16_t required = SENSOR_VALID_PT100 | SENSOR_VALID_INT_BME
                             | SENSOR_VALID_EXT_BME | SENSOR_VALID_SLF3S
-                            | SENSOR_VALID_IMU | SENSOR_VALID_ABP;
+                            | SENSOR_VALID_IMU;
     if ((s.valid & required) != required) test_failures |= TEST_FAIL_SENSORS;
 
     /* Clock. Mission timestamps depend on it, and a stopped monotonic
@@ -361,17 +378,10 @@ static void focus_return_step(uint32_t now_ms)
 
 static uint8_t poll_divider;
 
-/* Little-endian writers. Done by hand rather than memcpy of a struct so
-   the wire layout is visible here and cannot be changed by a compiler
-   padding decision. */
-static void put_u16(uint8_t *p, uint16_t v)
-{
-    p[0] = (uint8_t)(v & 0xFFu);
-    p[1] = (uint8_t)(v >> 8);
-}
-
-static void put_i16(uint8_t *p, int16_t v) { put_u16(p, (uint16_t)v); }
-
+/* Little-endian writers for the POLL frame. (SENSOR_DATA is packed by
+   sensor_frame.c.) Done by hand rather than memcpy of a struct so the wire
+   layout is visible here and cannot be changed by a compiler padding
+   decision. */
 static void put_u32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)(v & 0xFFu);
@@ -386,48 +396,12 @@ static void put_u32(uint8_t *p, uint32_t v)
    number near 4.29 billion. */
 static void put_i32(uint8_t *p, int32_t v) { put_u32(p, (uint32_t)v); }
 
-/* Fields the Pi unpacks as unsigned cannot carry SENSOR_RAW_INVALID:
-   INT16_MIN would arrive as 32768, a perfectly plausible pressure. Zero
-   is used instead, which no real reading produces. Per-sample validity
-   is NOT in this frame -- the Pi uses status_error_flag. That is an ICD
-   limitation worth recording, not a bug here. */
-static uint16_t as_u16(int16_t v)
-{
-    return (v == SENSOR_RAW_INVALID) ? 0u : (uint16_t)v;
-}
-
+/* The layout, the offsets and the Pi-side format string are documented in
+   sensor_frame.h / sensor_frame.c. */
 static void send_sensor_frame(const sensor_snapshot_t *s)
 {
     uint8_t p[LEN_SENSOR_DATA];
-
-    /* Order is fixed by SENSOR_DATA_FORMAT "<hHHhHHHhhhhhhhhIH" in
-       raspberry_pi_software/src/stard/links/messages.py, and the length by
-       LEN_SENSOR_DATA in protocol.h AND protocol.py. All of them must be
-       changed together or every row the Pi logs is nonsense. */
-    put_i16(&p[0],  s->ext_bme_temp);
-    put_u16(&p[2],  as_u16(s->ext_bme_press));
-    put_u16(&p[4],  as_u16(s->ext_bme_hum));
-    put_i16(&p[6],  s->int_bme_temp);
-    put_u16(&p[8],  as_u16(s->int_bme_press));
-    put_u16(&p[10], as_u16(s->int_bme_hum));
-    put_u16(&p[12], as_u16(s->abp_pressure));
-    put_i16(&p[14], s->slf3s_flow);
-    put_i16(&p[16], s->pt100_temp);
-    put_i16(&p[18], s->ax);
-    put_i16(&p[20], s->ay);
-    put_i16(&p[22], s->az);
-    put_i16(&p[24], s->gx);
-    put_i16(&p[26], s->gy);
-    put_i16(&p[28], s->gz);
-    put_u32(&p[30], error_flags_get());
-    /* SLF3S_FLAG_* as the sensor reported them. Zero when the sensor read
-       failed, which is also "no flags" -- the Pi tells the two apart from
-       ERR_BIT_SLF3S in the error word above. */
-    put_u16(&p[34], (s->valid & SENSOR_VALID_SLF3S) ? s->slf3s_flags : 0u);
-
-    _Static_assert(LEN_SENSOR_DATA == 36,
-                   "send_sensor_frame writes 36 bytes: update it with LEN_SENSOR_DATA");
-
+    sensor_frame_pack(s, error_flags_get(), p);
     (void)spi_pi_link_load(MSG_SENSOR_DATA, p, (uint8_t)LEN_SENSOR_DATA);
 }
 

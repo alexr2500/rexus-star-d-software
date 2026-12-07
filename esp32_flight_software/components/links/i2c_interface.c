@@ -3,8 +3,11 @@
 #include "driver/i2c.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_log.h"
 #include <stddef.h>
 #include <string.h>
+
+static const char *TAG = "slf3s";
 
 #define I2C_PORT            I2C_NUM_0
 #define I2C_CLOCK_HZ        100000     /* SLF3S supports 100 kHz; the sensor is
@@ -41,6 +44,15 @@ static uint8_t sensirion_crc8(const uint8_t *data, size_t len)
 
 esp_err_t i2c_interface_init(void)
 {
+    /* First, and whether or not the sensor answers: a wrong scale factor
+       corrupts every flow number silently, so it must not be forgettable. */
+#if !SLF3S_SCALE_FACTOR_VERIFIED
+    ESP_LOGW(TAG, "SLF3S_SCALE_FACTOR=%d is the 1300F value; fitted part is "
+                  "the 0600F -- ALL FLOW READINGS ARE WRONG until protocol.h "
+                  "is corrected from the 0600F datasheet s4.5.1",
+             SLF3S_SCALE_FACTOR);
+#endif
+
     i2c_config_t cfg;
     memset(&cfg, 0, sizeof cfg);
     cfg.mode             = I2C_MODE_MASTER;

@@ -11,7 +11,7 @@ than it saves and masquerading as a camera fault.
 import os
 import queue
 import threading
-from typing import IO
+from typing import IO, Callable
 
 from stard.links import protocol
 
@@ -29,9 +29,15 @@ _TIME_REF_TAG = {
 
 
 class VideoWriter:
-    def __init__(self, directory: str) -> None:
+    def __init__(self, directory: str,
+                 storage_ok: Callable[[], bool] = lambda: True) -> None:
+        """storage_ok is StorageManager.storage_ok in flight. It is
+        checked before every new file: frames still queued when the SSD
+        disappears (up to QUEUE_MAXSIZE, ~90 MB) must not roll over into a
+        fresh file on the eMMC underneath /mnt/data. No directory is made
+        here either, for the same reason -- only when a file is opened."""
         self._directory = directory
-        os.makedirs(directory, exist_ok=True)
+        self._storage_ok = storage_ok
 
         # The two objects shared across threads. Everything else below is
         # touched by exactly one thread.
@@ -167,6 +173,9 @@ class VideoWriter:
         gives a clean file boundary at every mode/time-ref transition.
         """
         self._close_file()
+        if not self._storage_ok():
+            raise RuntimeError("storage not OK: refusing to open a video file")
+        os.makedirs(self._directory, exist_ok=True)
         self._file = open(self._filename(frame), "wb")
         self._frames_in_file = 0
         self._file_time_ref = frame.time_ref

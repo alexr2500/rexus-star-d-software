@@ -40,6 +40,13 @@ OFFSET_TELEMETRY = 14            # 14 s at 1 Hz
 # TODO: measure on the flight SSD and tune.
 FSYNC_EVERY_N_ROWS = 10
 
+# The flow column carries its own scale in its name: raw / N = ml/min.
+# Derived from protocol.SLF3S_SCALE_FACTOR, so when that is corrected for
+# the SLF3S-0600F the header changes with it, and a file recorded under
+# the old (1300F) scale can never be mistaken for one recorded under the
+# new. Both sensor CSVs use this one name.
+SLF3S_FLOW_COLUMN = f"slf3s_flow_raw_div{protocol.SLF3S_SCALE_FACTOR}_ml_min"
+
 _TIME_REF_TAG = {
     protocol.TimeRef.TIME_UNSYNCED: "UNSYNCED",
     protocol.TimeRef.TIME_COUNTDOWN: "TMINUS",
@@ -98,7 +105,10 @@ class RollingCsvLogger:
         self._rows_since_fsync = 0
         self._first_file = True
 
-        os.makedirs(directory, exist_ok=True)
+        # No directory is created here: only when a file is actually
+        # opened. If /mnt/data is not mounted, making it now would put the
+        # directory on the eMMC underneath the mount point -- where nothing
+        # may be written -- and hide it once the SSD is mounted over it.
 
     # --- Subclass responsibilities -------------------------------------
 
@@ -124,6 +134,7 @@ class RollingCsvLogger:
 
     def _open_new_file(self) -> None:
         self.close()
+        os.makedirs(self._directory, exist_ok=True)
         self._file = open(self._filename(), "w", newline="")
         self._writer = csv.writer(self._file)
         self._writer.writerow(self._header())
@@ -197,10 +208,11 @@ class SensorCsvLogger(RollingCsvLogger):
             "mission_time_ms", "time_ref",
             "ext_bme_temp_raw", "ext_bme_pressure_raw", "ext_bme_humidity_raw",
             "int_bme_temp_raw", "int_bme_pressure_raw", "int_bme_humidity_raw",
-            "abp_pressure_raw", "slf3s_flow_raw", "pt100_temp_raw",
+            SLF3S_FLOW_COLUMN, "pt100_temp_raw",
             "imu_accel_x", "imu_accel_y", "imu_accel_z",
             "imu_gyro_x", "imu_gyro_y", "imu_gyro_z",
             "slf3s_flags", "slf3s_air_in_line", "slf3s_high_flow",
+            "pot_raw",
         ]
 
     def _row(self, s: messages.Sensor) -> list:
@@ -208,12 +220,13 @@ class SensorCsvLogger(RollingCsvLogger):
             self._time_source(), int(self._time_ref_source()),
             s.ext_bme_temp_raw, s.ext_bme_pressure_raw, s.ext_bme_humidity_raw,
             s.int_bme_temp_raw, s.int_bme_pressure_raw, s.int_bme_humidity_raw,
-            s.abp_pressure_raw, s.slf3s_flow_raw, s.pt100_temp_raw,
+            s.slf3s_flow_raw, s.pt100_temp_raw,
             s.imu_accel_x, s.imu_accel_y, s.imu_accel_z,
             s.imu_gyro_x, s.imu_gyro_y, s.imu_gyro_z,
             f"0x{s.slf3s_flags:04X}",
             int(bool(s.slf3s_flags & protocol.SLF3S_FLAG_AIR_IN_LINE)),
             int(bool(s.slf3s_flags & protocol.SLF3S_FLAG_HIGH_FLOW)),
+            s.pot_raw,
         ]
 
 
@@ -227,16 +240,19 @@ class SystemStateCsvLogger(RollingCsvLogger):
     compact and future-proof if bits are added.
     """
 
+    # Bit 4 was the ABP, removed Dec 2026. The entry stays, renamed: every
+    # bit is found by its number, and the column order is what post-flight
+    # scripts index by, so deleting it would shift everything after it.
     ERROR_BITS = [
         ("err_pt100", 0), ("err_int_bme", 1), ("err_ext_bme", 2),
-        ("err_slf3s", 3), ("err_abp", 4), ("err_lsm6dsm", 5),
+        ("err_slf3s", 3), ("err_reserved_4", 4), ("err_lsm6dsm", 5),
         ("err_pi_degraded", 6), ("err_cam_status", 7),
         ("err_low_ssd", 8), ("err_low_ssd_for_flight", 9),
         ("err_thermal", 10), ("err_heater", 11), ("err_fluidic", 12),
         ("err_tcu_uart_link", 13), ("err_rxsm_link", 14),
         ("err_unexpected_signal", 15), ("err_mode_transition", 16),
         ("err_watchdog_reset", 17), ("err_csv_write", 18),
-        ("err_config_load", 19),
+        ("err_config_load", 19), ("err_video_shutdown_incomplete", 20),
     ]
 
     def __init__(self, directory, time_source, time_ref_source):
@@ -290,7 +306,7 @@ class TelemetryCsvLogger(RollingCsvLogger):
             "mission_time_ms", "time_ref", "mode", "degraded",
             "status_error_flag_hex", "camera_status", "ssd_free_gb",
             "ext_bme_temp_raw", "int_bme_temp_raw", "pt100_temp_raw",
-            "int_bme_pressure_raw", "slf3s_flow_raw",
+            "int_bme_pressure_raw", SLF3S_FLOW_COLUMN,
             "imu_accel_x", "imu_accel_y", "imu_accel_z",
         ]
 

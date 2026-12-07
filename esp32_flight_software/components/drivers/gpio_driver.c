@@ -10,40 +10,15 @@
                                    and still far below any step interval. */
 
 /* ---- MOSFET channels -------------------------------------------------- *
- * Index 0..3 is channel 1..4 in board_pins.h. Which of them are LEDs is
- * decided once, at compile time, by LED_*_CHANNEL; the rest are heaters. */
+ * Index 0..3 is channel 1..4 in board_pins.h. All four are heaters: the
+ * microscope LEDs are driven by the Pi, not from these channels. The
+ * heaters are plain GPIO on/off; the LEDC peripheral is used only by the
+ * pump (timer 0 / channel 0). */
 #define MOSFET_CHANNELS 4
 
 static const gpio_num_t MOSFET_PIN[MOSFET_CHANNELS] = {
     PIN_MOSFET_CH1, PIN_MOSFET_CH2, PIN_MOSFET_CH3, PIN_MOSFET_CH4,
 };
-
-static gpio_num_t heater_pin[MOSFET_CHANNELS];
-static uint8_t    heater_count;
-
-static bool channel_is_led(int ch /* 1-based */)
-{
-    return ch == LED_BRIGHTFIELD_CHANNEL || ch == LED_FLUORESCENCE_CHANNEL;
-}
-
-/* LEDs on their own LEDC timer: the pump owns timer 0 / channel 0 and
-   retunes its frequency for every train. 5 kHz and 10-bit, as on
-   esp32_pwm_bench, so duties found on the bench carry over unchanged. */
-#define LED_LEDC_MODE       LEDC_LOW_SPEED_MODE
-#define LED_LEDC_TIMER      LEDC_TIMER_1
-#define LED_LEDC_FREQ_HZ    5000u
-#define LED_LEDC_RES        LEDC_TIMER_10_BIT
-#define LED_LEDC_DUTY_MAX   1023u
-
-static const int LED_CHANNEL_NUM[2] = {
-    [LED_BRIGHTFIELD]  = LED_BRIGHTFIELD_CHANNEL,
-    [LED_FLUORESCENCE] = LED_FLUORESCENCE_CHANNEL,
-};
-static const ledc_channel_t LED_LEDC_CH[2] = {
-    [LED_BRIGHTFIELD]  = LEDC_CHANNEL_1,
-    [LED_FLUORESCENCE] = LEDC_CHANNEL_2,
-};
-static uint8_t led_duty_pct[2];
 
 static bool    heaters_on = false;
 static uint8_t stage_phase = 0;
@@ -70,46 +45,11 @@ static void stage_write(uint8_t mask)
     gpio_set_level(PIN_FOCUS_COIL_D, (mask >> 3) & 1u);
 }
 
-static void leds_init(void)
-{
-    if (LED_BRIGHTFIELD_CHANNEL == 0 && LED_FLUORESCENCE_CHANNEL == 0) return;
-
-    const ledc_timer_config_t tcfg = {
-        .speed_mode      = LED_LEDC_MODE,
-        .duty_resolution = LED_LEDC_RES,
-        .timer_num       = LED_LEDC_TIMER,
-        .freq_hz         = LED_LEDC_FREQ_HZ,
-        .clk_cfg         = LEDC_AUTO_CLK,
-    };
-    (void)ledc_timer_config(&tcfg);
-
-    for (int led = 0; led < 2; led++) {
-        const int ch = LED_CHANNEL_NUM[led];
-        if (ch == 0) continue;
-        /* Duty 0 from the first edge: the LED never flashes at boot. */
-        const ledc_channel_config_t ccfg = {
-            .gpio_num   = MOSFET_PIN[ch - 1],
-            .speed_mode = LED_LEDC_MODE,
-            .channel    = LED_LEDC_CH[led],
-            .intr_type  = LEDC_INTR_DISABLE,
-            .timer_sel  = LED_LEDC_TIMER,
-            .duty       = 0,
-            .hpoint     = 0,
-        };
-        (void)ledc_channel_config(&ccfg);
-        led_duty_pct[led] = 0;
-    }
-}
-
 void gpio_driver_init(void)
 {
-    /* Split the four MOSFET channels into heaters and LEDs. */
-    heater_count = 0;
     uint64_t out_mask = 0;
-    for (int ch = 1; ch <= MOSFET_CHANNELS; ch++) {
-        if (channel_is_led(ch)) continue;
-        heater_pin[heater_count++] = MOSFET_PIN[ch - 1];
-        out_mask |= 1ULL << MOSFET_PIN[ch - 1];
+    for (int i = 0; i < MOSFET_CHANNELS; i++) {
+        out_mask |= 1ULL << MOSFET_PIN[i];
     }
 
     out_mask |= (1ULL << PIN_STEP_M1)      | (1ULL << PIN_DIR_M1)
@@ -129,7 +69,6 @@ void gpio_driver_init(void)
     /* Safe state first, before anything else can run. Order matters: the
        heaters go off before the motors get power, not after. */
     gpio_driver_heaters_set(false);
-    leds_init();
     gpio_driver_stage_release();
     gpio_set_level(PIN_STEP_M1, 0);
     gpio_set_level(PIN_DIR_M1,  0);
@@ -141,39 +80,15 @@ void gpio_driver_init(void)
 void gpio_driver_heaters_set(bool on)
 {
     const uint32_t level = on ? HEATER_ACTIVE_LEVEL : !HEATER_ACTIVE_LEVEL;
-    for (uint8_t i = 0; i < heater_count; i++) {
-        gpio_set_level(heater_pin[i], level);
+    for (int i = 0; i < MOSFET_CHANNELS; i++) {
+        gpio_set_level(MOSFET_PIN[i], level);
     }
     heaters_on = on;
 }
 
 bool gpio_driver_heaters_get(void) { return heaters_on; }
 
-uint8_t gpio_driver_heater_count(void) { return heater_count; }
-
-/* ------------------------------------------------------------------- LEDs */
-
-bool gpio_driver_led_assigned(led_id_t led)
-{
-    return (unsigned)led < 2u && LED_CHANNEL_NUM[led] != 0;
-}
-
-esp_err_t gpio_driver_led_set(led_id_t led, uint8_t duty_pct)
-{
-    if (!gpio_driver_led_assigned(led)) return ESP_ERR_NOT_SUPPORTED;
-    if (duty_pct > 100u) duty_pct = 100u;
-
-    const uint32_t duty = ((uint32_t)duty_pct * LED_LEDC_DUTY_MAX + 50u) / 100u;
-    esp_err_t err = ledc_set_duty(LED_LEDC_MODE, LED_LEDC_CH[led], duty);
-    if (err == ESP_OK) err = ledc_update_duty(LED_LEDC_MODE, LED_LEDC_CH[led]);
-    if (err == ESP_OK) led_duty_pct[led] = duty_pct;
-    return err;
-}
-
-uint8_t gpio_driver_led_get(led_id_t led)
-{
-    return gpio_driver_led_assigned(led) ? led_duty_pct[led] : 0u;
-}
+uint8_t gpio_driver_heater_count(void) { return (uint8_t)MOSFET_CHANNELS; }
 
 /* ------------------------------------------------------------ syringe pump */
 

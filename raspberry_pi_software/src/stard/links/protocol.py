@@ -36,8 +36,13 @@ SPI_FRAME_LEN = 48
 assert 36 + PROTO_OVERHEAD_BYTES <= SPI_FRAME_LEN, \
     "SENSOR_DATA no longer fits one SPI transaction"
 
-SPI_BUS = 0                 # /dev/spidev0.0
+SPI_BUS = 1                 # /dev/spidev1.0 -- CM5 MINIMA SPI connector
 SPI_DEVICE = 0
+# Why bus 1: the CM5 MINIMA carrier has no 40-pin header. Its SPI
+# connector is wired to SPI1 (GPIO18 CE0, GPIO19 MISO, GPIO20 MOSI,
+# GPIO21 SCLK). SPI0 drives GPIO8-11, which reach nothing on this
+# carrier. Needs dtoverlay=spi1-1cs and audio OFF in config.txt --
+# raspberry_pi_software/boot/config.txt.additions.
 SPI_MODE = 0                # CPOL=0, CPHA=0 -- must match the ESP32 exactly
 SPI_CLOCK_HZ = 1_000_000
 
@@ -130,7 +135,8 @@ ERR_BIT_PT100 = 0
 ERR_BIT_INT_BME = 1
 ERR_BIT_EXT_BME = 2
 ERR_BIT_SLF3S = 3
-ERR_BIT_ABP = 4
+ERR_BIT_ABP = 4             # reserved, was ABP (removed Dec 2026). Nothing
+                            # sets it; kept so bits 5-20 keep their numbers.
 ERR_BIT_LSM6DSM = 5
 ERR_BIT_PI_DEGRADED = 6
 ERR_BIT_CAM_STATUS = 7
@@ -157,11 +163,22 @@ BME_TEMP_SCALE_C = 0.01
 BME_PRESSURE_SCALE_PA = 2.0
 BME_HUMIDITY_SCALE_RH = 0.01
 PT100_TEMP_SCALE_C = 0.01
-SLF3S_FLOW_SCALE = 0.002
 
-# SLF3S signaling flags, the third word of every measurement (datasheet
-# section 5.1). Carried raw in SENSOR_DATA.slf3s_flags; 0 when the
-# sensor read failed (ERR_BIT_SLF3S says which).
+# SLF3S flow: raw counts / SLF3S_SCALE_FACTOR = ml/min. Mirrors protocol.h,
+# where the full warning lives: 500 is the SLF3S-1300F's value, the fitted
+# part is the SLF3S-0600F, and every flow reading is wrong until this is
+# corrected against section 4.5.1 of the 0600F datasheet. Do not guess it.
+# The CSV flow column is labelled from this number, so a file always says
+# which scale its raw counts were recorded under.
+SLF3S_SCALE_FACTOR = 500          # counts per ml/min -- 1300F VALUE
+SLF3S_SCALE_FACTOR_VERIFIED = False
+SLF3S_FLOW_SCALE = 1.0 / SLF3S_SCALE_FACTOR   # ml/min per count
+
+# SLF3S signaling flags, the third word of every measurement (bit 0
+# air-in-line, bit 1 high flow -- same values as i2c_interface.h).
+# Carried raw in SENSOR_DATA.slf3s_flags and, since Dec 2026, in the
+# downlink packet where abp_pressure used to be; 0 when the sensor read
+# failed (ERR_BIT_SLF3S says which).
 SLF3S_FLAG_AIR_IN_LINE = 0x0001   # bubble at the sensor: flow is invalid
 SLF3S_FLAG_HIGH_FLOW = 0x0002     # flow beyond the calibrated range
 SLF3S_FLAG_SMOOTHING = 0x0020     # exponential smoothing active

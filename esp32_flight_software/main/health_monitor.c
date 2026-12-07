@@ -11,23 +11,18 @@
 #define TEMP_MIN_RAW        1500
 #define TEMP_MAX_RAW        3000
 
-/* Vessel pressure, BME_PRESSURE_SCALE_PA (2 Pa per count) in an int16.
+/* Vessel pressure, BME_PRESSURE_SCALE_PA (2 Pa per count) in a uint16.
  *
- * KNOWN LIMITATION, deliberately not worked around here. At 2 Pa per
- * count an int16 tops out at 32767 counts = 65534 Pa, which is BELOW
- * sea-level pressure (101325 Pa). Both pressure fields therefore sit
- * saturated at 32767 under normal conditions, and small leaks are
- * invisible. The format is being left alone until bench testing; see
- * protocol.h BME_PRESSURE_SCALE_PA.
+ * Until Dec 2026 the snapshot held pressure in an int16, which tops out at
+ * 32767 counts = 65534 Pa, below sea level: both fields sat saturated and
+ * small leaks were invisible. The snapshot is now uint16 like the wire
+ * field (sea level = 50662 counts, the BME280's 110000 Pa ceiling = 55000),
+ * so the readings are real all the way to the ground.
  *
- * The check below is still worth having: a serious breach drops the
- * reading out of saturation and into a detectable range. The threshold
- * is set well inside int16 so the comparison is reachable -- 25000
- * counts is 50000 Pa, roughly half an atmosphere.
- *
- * There is no upper check: the field cannot exceed 32767 by
- * construction, so one would be dead code. */
-#define PRESS_BREACH_BELOW_RAW   25000
+ * The threshold is unchanged: 25000 counts is 50000 Pa, roughly half an
+ * atmosphere, a serious breach. A finer leak check would compare against
+ * the vessel's sealed pressure; that number is not defined anywhere yet. */
+#define PRESS_BREACH_BELOW_RAW   25000u
 
 /* Flow, SLF3S_FLOW_SCALE. Sustained zero while the pump is running is
    a blockage; the pump state is not visible here, so this only flags
